@@ -24,3 +24,6 @@ endif
 
 test:
 	go test ./...
+
+sqlc:
+	sqlc generate
