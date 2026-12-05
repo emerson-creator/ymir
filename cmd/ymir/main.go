@@ -3,14 +3,18 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
+	"github.com/emerson-creator/ymir/internal/api"
 	"github.com/emerson-creator/ymir/internal/config"
+	"github.com/emerson-creator/ymir/internal/deploy"
 	"github.com/emerson-creator/ymir/internal/store"
 )
 
@@ -39,21 +43,32 @@ func run(logger *slog.Logger) error {
 	defer pool.Close()
 	logger.Info("connected to database")
 
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
-		pingCtx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
-		defer cancel()
-		if err := pool.Ping(pingCtx); err != nil {
-			logger.Warn("health check failed", "err", err)
-			http.Error(w, "database unavailable", http.StatusServiceUnavailable)
-			return
-		}
-		w.Write([]byte("ok"))
-	})
+	st := store.New(pool)
+
+	// Anything left mid-flight by a previous run can't be resumed safely.
+	n, err := st.FailStuckDeployments(ctx)
+	if err != nil {
+		return fmt.Errorf("reconcile deployments: %w", err)
+	}
+	if n > 0 {
+		logger.Warn("marked interrupted deployments as failed", "count", n)
+	}
+
+	// Start the deployment workers.
+	exec := deploy.SimulatedExecutor{BuildTime: 5 * time.Second, DeployTime: 2 * time.Second}
+	var wg sync.WaitGroup
+	for i := 1; i <= cfg.Workers; i++ {
+		w := deploy.NewWorker(i, st, exec, logger)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			w.Run(ctx)
+		}()
+	}
 
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
-		Handler:           mux,
+		Handler:           api.New(st, logger).Routes(),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
@@ -66,14 +81,20 @@ func run(logger *slog.Logger) error {
 		close(serverErr)
 	}()
 
+	var runErr error
 	select {
-	case err := <-serverErr:
-		return err
+	case runErr = <-serverErr:
 	case <-ctx.Done():
-		logger.Info("shutting down")
 	}
+	logger.Info("shutting down")
+	stop() // make sure workers see cancellation even if the server failed
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	return srv.Shutdown(shutdownCtx)
+	if err := srv.Shutdown(shutdownCtx); err != nil && runErr == nil {
+		runErr = err
+	}
+
+	wg.Wait() // let workers finish recording state before the pool closes
+	return runErr
 }

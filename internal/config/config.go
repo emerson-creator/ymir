@@ -3,22 +3,34 @@ package config
 
 import (
 	"errors"
+	"fmt"
 	"os"
+	"strconv"
 )
 
 type Config struct {
 	HTTPAddr    string
 	DatabaseURL string
+	Workers     int
 }
 
 // Load reads configuration from the environment, applying defaults where safe.
 func Load() (Config, error) {
+	workers, err := getenvInt("YMIR_WORKERS", 2)
+	if err != nil {
+		return Config{}, err
+	}
+
 	cfg := Config{
 		HTTPAddr:    getenv("YMIR_HTTP_ADDR", ":8080"),
 		DatabaseURL: os.Getenv("YMIR_DATABASE_URL"),
+		Workers:     workers,
 	}
 	if cfg.DatabaseURL == "" {
 		return Config{}, errors.New("YMIR_DATABASE_URL is required")
+	}
+	if cfg.Workers < 1 {
+		return Config{}, errors.New("YMIR_WORKERS must be at least 1")
 	}
 	return cfg, nil
 }
@@ -28,4 +40,16 @@ func getenv(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+func getenvInt(key string, fallback int) (int, error) {
+	v := getenv(key, "")
+	if v == "" {
+		return fallback, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil {
+		return 0, fmt.Errorf("%s must be an integer: %w", key, err)
+	}
+	return n, nil
 }
