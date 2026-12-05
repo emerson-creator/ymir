@@ -1,0 +1,27 @@
+@baseUrl = http://localhost:8080
+
+### 1. Crear la app
+# Ejecuta primero esta solicitud. El ID de la respuesta se usa abajo.
+# Si la app ya existe, cambia el nombre para evitar un conflicto.
+# @name createApp
+POST {{baseUrl}}/api/apps
+Content-Type: application/json
+
+{
+  "name": "hello-api",
+  "repo_url": "https://github.com/emerson-creator/hello",
+  "port": 8080
+}
+
+### 2. Encolar el primer deploy
+POST {{baseUrl}}/api/apps/{{createApp.response.body.id}}/deployments
+
+### 2. Encolar el segundo deploy
+POST {{baseUrl}}/api/apps/{{createApp.response.body.id}}/deployments
+
+### 2. Encolar el tercer deploy
+POST {{baseUrl}}/api/apps/{{createApp.response.body.id}}/deployments
+
+### 3. Consultar el historial
+# Vuelve a ejecutar esta solicitud cada pocos segundos para ver cómo cambian los estados.
+GET {{baseUrl}}/api/apps/{{createApp.response.body.id}}/deployments
