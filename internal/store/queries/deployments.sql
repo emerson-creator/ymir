@@ -65,3 +65,16 @@ SELECT a.name AS app_name, d.host_port
 FROM deployments d
 JOIN apps a ON a.id = d.app_id
 WHERE d.status = 'live' AND d.host_port IS NOT NULL;
+
+-- name: ListLiveContainers :many
+-- Live containers with the app port they listen on, for reconciling host
+-- ports after Docker restarts a container (it gets a new ephemeral port).
+SELECT d.id, d.container_id, d.host_port, a.port AS app_port
+FROM deployments d
+JOIN apps a ON a.id = d.app_id
+WHERE d.status = 'live' AND d.container_id IS NOT NULL AND a.port IS NOT NULL;
+
+-- name: UpdateDeploymentHostPort :exec
+UPDATE deployments
+SET host_port = @host_port
+WHERE id = @id;

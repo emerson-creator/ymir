@@ -137,6 +137,47 @@ func (q *Queries) ListDeploymentsByApp(ctx context.Context, appID uuid.UUID) ([]
 	return items, nil
 }
 
+const listLiveContainers = `-- name: ListLiveContainers :many
+SELECT d.id, d.container_id, d.host_port, a.port AS app_port
+FROM deployments d
+JOIN apps a ON a.id = d.app_id
+WHERE d.status = 'live' AND d.container_id IS NOT NULL AND a.port IS NOT NULL
+`
+
+type ListLiveContainersRow struct {
+	ID          uuid.UUID `json:"id"`
+	ContainerID *string   `json:"container_id"`
+	HostPort    *int32    `json:"host_port"`
+	AppPort     *int32    `json:"app_port"`
+}
+
+// Live containers with the app port they listen on, for reconciling host
+// ports after Docker restarts a container (it gets a new ephemeral port).
+func (q *Queries) ListLiveContainers(ctx context.Context) ([]ListLiveContainersRow, error) {
+	rows, err := q.db.Query(ctx, listLiveContainers)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListLiveContainersRow
+	for rows.Next() {
+		var i ListLiveContainersRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ContainerID,
+			&i.HostPort,
+			&i.AppPort,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listLiveRoutes = `-- name: ListLiveRoutes :many
 SELECT a.name AS app_name, d.host_port
 FROM deployments d
@@ -243,6 +284,22 @@ func (q *Queries) SupersedeLiveDeployment(ctx context.Context, appID uuid.UUID) 
 		return nil, err
 	}
 	return items, nil
+}
+
+const updateDeploymentHostPort = `-- name: UpdateDeploymentHostPort :exec
+UPDATE deployments
+SET host_port = $1
+WHERE id = $2
+`
+
+type UpdateDeploymentHostPortParams struct {
+	HostPort *int32    `json:"host_port"`
+	ID       uuid.UUID `json:"id"`
+}
+
+func (q *Queries) UpdateDeploymentHostPort(ctx context.Context, arg UpdateDeploymentHostPortParams) error {
+	_, err := q.db.Exec(ctx, updateDeploymentHostPort, arg.HostPort, arg.ID)
+	return err
 }
 
 const updateDeploymentStatus = `-- name: UpdateDeploymentStatus :one
