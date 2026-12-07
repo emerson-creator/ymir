@@ -40,7 +40,7 @@ func (d DockerCLI) Run(ctx context.Context, spec Spec) (Container, error) {
 	}
 	id := strings.TrimSpace(out)
 
-	hostPort, err := d.hostPort(ctx, id, spec.Port)
+	hostPort, err := d.HostPort(ctx, id, spec.Port)
 	if err != nil {
 		_ = d.Remove(context.WithoutCancel(ctx), id)
 		return Container{}, err
@@ -48,9 +48,9 @@ func (d DockerCLI) Run(ctx context.Context, spec Spec) (Container, error) {
 	return Container{ID: id, HostPort: hostPort}, nil
 }
 
-// hostPort asks Docker which host port was mapped to the container port.
+// HostPort asks Docker which host port was mapped to the container port.
 // `docker port` prints lines like "127.0.0.1:49153".
-func (DockerCLI) hostPort(ctx context.Context, id string, port int) (int, error) {
+func (DockerCLI) HostPort(ctx context.Context, id string, port int) (int, error) {
 	out, err := docker(ctx, "port", id, fmt.Sprintf("%d/tcp", port))
 	if err != nil {
 		return 0, err

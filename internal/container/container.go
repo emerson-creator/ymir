@@ -29,4 +29,7 @@ type Runtime interface {
 	Run(ctx context.Context, spec Spec) (Container, error)
 	Remove(ctx context.Context, id string) error
 	Logs(ctx context.Context, id string, tail int, w io.Writer) error
+	// HostPort reports the host port currently mapped to the container port.
+	// It can change when Docker restarts the container.
+	HostPort(ctx context.Context, id string, port int) (int, error)
 }
