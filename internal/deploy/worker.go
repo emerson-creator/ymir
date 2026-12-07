@@ -4,28 +4,38 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/emerson-creator/ymir/internal/build"
+	"github.com/emerson-creator/ymir/internal/container"
 	"github.com/emerson-creator/ymir/internal/store"
 	"github.com/emerson-creator/ymir/internal/store/db"
 )
+
+const healthTimeout = 60 * time.Second
 
 // Worker pulls queued deployments from Postgres and drives them through
 // their lifecycle until the context is canceled.
 type Worker struct {
 	store        *store.Store
-	exec         Executor
+	builder      *build.Builder
+	runtime      container.Runtime
+	logDir       string
 	logger       *slog.Logger
 	pollInterval time.Duration
 }
 
-func NewWorker(id int, st *store.Store, exec Executor, logger *slog.Logger) *Worker {
+func NewWorker(id int, st *store.Store, b *build.Builder, rt container.Runtime, logDir string, logger *slog.Logger) *Worker {
 	return &Worker{
 		store:        st,
-		exec:         exec,
+		builder:      b,
+		runtime:      rt,
+		logDir:       logDir,
 		logger:       logger.With("worker", id),
 		pollInterval: 2 * time.Second,
 	}
@@ -75,26 +85,129 @@ func (w *Worker) processNext(ctx context.Context) (bool, error) {
 
 	log := w.logger.With("deployment_id", d.ID, "app_id", d.AppID)
 	log.Info("deployment claimed")
+	return true, w.execute(ctx, log, d)
+}
 
-	if err := w.exec.Build(ctx, d); err != nil {
-		return true, w.fail(ctx, log, d, StatusBuilding, err)
+// execute runs a claimed deployment: build, start, health check, go live.
+func (w *Worker) execute(ctx context.Context, log *slog.Logger, d db.Deployment) error {
+	logs, err := openLog(w.logDir, d.ID)
+	if err != nil {
+		return w.fail(ctx, log, d, StatusBuilding, fmt.Errorf("open log file: %w", err))
+	}
+	defer logs.Close()
+
+	// failAt records the error both in the user-facing log and in the database.
+	failAt := func(stage Status, err error) error {
+		step(logs, "Deployment failed: %v", err)
+		return w.fail(ctx, log, d, stage, err)
+	}
+
+	step(logs, "Deployment %s started", d.ID)
+
+	app, err := w.store.GetApp(ctx, d.AppID)
+	if err != nil {
+		return failAt(StatusBuilding, fmt.Errorf("load app: %w", err))
+	}
+
+	// --- Build ---
+	res, err := w.builder.Build(ctx, app, d.ID, logs)
+	if err != nil {
+		return failAt(StatusBuilding, err)
+	}
+	err = w.store.SetDeploymentBuild(ctx, db.SetDeploymentBuildParams{
+		ID:        d.ID,
+		CommitSha: &res.CommitSHA,
+		ImageRef:  &res.ImageRef,
+	})
+	if err != nil {
+		return failAt(StatusBuilding, fmt.Errorf("save build result: %w", err))
 	}
 	if err := w.move(ctx, d, StatusBuilding, StatusDeploying); err != nil {
-		return true, err
+		return err
 	}
-	log.Info("build finished")
+	log.Info("build finished", "image", res.ImageRef)
 
-	if err := w.exec.Deploy(ctx, d); err != nil {
-		return true, w.fail(ctx, log, d, StatusDeploying, err)
+	// --- Deploy ---
+	c, err := w.start(ctx, app, d, res.ImageRef, logs)
+	if err != nil {
+		return failAt(StatusDeploying, err)
 	}
+
+	// --- Go live ---
 	if _, err := StatusDeploying.Transition(StatusLive); err != nil {
-		return true, err
+		return err
 	}
-	if _, err := w.store.PromoteToLive(ctx, d.AppID, d.ID); err != nil {
-		return true, fmt.Errorf("promote to live: %w", err)
+	_, superseded, err := w.store.PromoteToLive(ctx, d.AppID, d.ID)
+	if err != nil {
+		w.removeContainer(ctx, log, c.ID)
+		return failAt(StatusDeploying, fmt.Errorf("promote to live: %w", err))
 	}
-	log.Info("deployment is live")
-	return true, nil
+	step(logs, "Deployment is live at http://127.0.0.1:%d", c.HostPort)
+	log.Info("deployment is live", "host_port", c.HostPort)
+
+	// The new version is serving; now retire the old one(s).
+	for _, old := range superseded {
+		if old.ContainerID != nil {
+			w.removeContainer(ctx, log, *old.ContainerID)
+		}
+	}
+	return nil
+}
+
+// start runs the container and waits until it answers HTTP requests.
+// If anything fails, the new container is removed.
+func (w *Worker) start(ctx context.Context, app db.App, d db.Deployment, image string, logs io.Writer) (container.Container, error) {
+	if app.Port == nil {
+		return container.Container{}, errors.New("app has no port configured")
+	}
+	port := int(*app.Port)
+
+	step(logs, "Starting container from %s", image)
+	c, err := w.runtime.Run(ctx, container.Spec{
+		Name:  fmt.Sprintf("ymir-%s-%s", app.Name, d.ID.String()[:8]),
+		Image: image,
+		Port:  port,
+		Env:   map[string]string{"PORT": strconv.Itoa(port)},
+		Labels: map[string]string{
+			"ymir.app":        app.Name,
+			"ymir.deployment": d.ID.String(),
+		},
+	})
+	if err != nil {
+		return container.Container{}, fmt.Errorf("start container: %w", err)
+	}
+
+	hostPort := int32(c.HostPort)
+	err = w.store.SetDeploymentContainer(ctx, db.SetDeploymentContainerParams{
+		ID:          d.ID,
+		ContainerID: &c.ID,
+		HostPort:    &hostPort,
+	})
+	if err != nil {
+		w.removeContainer(ctx, w.logger, c.ID)
+		return container.Container{}, fmt.Errorf("save container: %w", err)
+	}
+
+	step(logs, "Waiting for the app to answer on port %d (timeout %s)", port, healthTimeout)
+	url := fmt.Sprintf("http://127.0.0.1:%d/", c.HostPort)
+	if err := waitHealthy(ctx, url, healthTimeout); err != nil {
+		// Show the user why their app didn't come up.
+		step(logs, "Last container output:")
+		_ = w.runtime.Logs(context.WithoutCancel(ctx), c.ID, 50, logs)
+		w.removeContainer(ctx, w.logger, c.ID)
+		return container.Container{}, fmt.Errorf("health check: %w", err)
+	}
+	return c, nil
+}
+
+// removeContainer is best effort: a leftover container is a leak, not a
+// failed deployment, so it only logs errors.
+func (w *Worker) removeContainer(ctx context.Context, log *slog.Logger, id string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	if err := w.runtime.Remove(ctx, id); err != nil {
+		log.Warn("remove container", "container_id", id, "err", err)
+	}
 }
 
 // move validates a transition against the state machine and persists it.
