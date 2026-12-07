@@ -88,20 +88,30 @@ func run(logger *slog.Logger) error {
 		}()
 	}
 
-	srv := &http.Server{
-		Addr:              cfg.HTTPAddr,
-		Handler:           api.New(st, logDir, logger).Routes(),
-		ReadHeaderTimeout: 5 * time.Second,
+	// Two HTTP servers: the API/dashboard and the proxy for user apps.
+	servers := map[string]*http.Server{
+		"api": {
+			Addr:              cfg.HTTPAddr,
+			Handler:           api.New(st, logDir, logger).Routes(),
+			ReadHeaderTimeout: 5 * time.Second,
+		},
+		"proxy": {
+			Addr:              cfg.ProxyAddr,
+			Handler:           px,
+			ReadHeaderTimeout: 5 * time.Second,
+		},
 	}
 
-	serverErr := make(chan error, 1)
-	go func() {
-		logger.Info("server starting", "addr", srv.Addr)
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			serverErr <- err
-		}
-		close(serverErr)
-	}()
+	serverErr := make(chan error, len(servers))
+	for name, srv := range servers {
+		go func() {
+			logger.Info("server starting", "server", name, "addr", srv.Addr)
+			if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				serverErr <- fmt.Errorf("%s server: %w", name, err)
+			}
+		}()
+	}
+	logger.Info("apps are served at", "url", px.URL("<app>"))
 
 	var runErr error
 	select {
@@ -109,12 +119,14 @@ func run(logger *slog.Logger) error {
 	case <-ctx.Done():
 	}
 	logger.Info("shutting down")
-	stop() // make sure workers see cancellation even if the server failed
+	stop() // make sure workers see cancellation even if a server failed
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if err := srv.Shutdown(shutdownCtx); err != nil && runErr == nil {
-		runErr = err
+	for _, srv := range servers {
+		if err := srv.Shutdown(shutdownCtx); err != nil && runErr == nil {
+			runErr = err
+		}
 	}
 
 	wg.Wait() // let workers finish recording state before the pool closes
