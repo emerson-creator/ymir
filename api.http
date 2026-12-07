@@ -1,27 +1,32 @@
 @baseUrl = http://localhost:8080
 
 ### 1. Crear la app
-# Ejecuta primero esta solicitud. El ID de la respuesta se usa abajo.
-# Si la app ya existe, cambia el nombre para evitar un conflicto.
+# Si ya existe una app llamada "hello", cambia el nombre antes de ejecutar.
 # @name createApp
 POST {{baseUrl}}/api/apps
 Content-Type: application/json
 
 {
-  "name": "hello-api",
-  "repo_url": "https://github.com/emerson-creator/hello",
+  "name": "hello",
+  "repo_url": "https://github.com/emerson-creator/ymir-hello",
   "port": 8080
 }
 
-### 2. Encolar el primer deploy
-POST {{baseUrl}}/api/apps/{{createApp.response.body.id}}/deployments
+### 2. Encolar un deploy
+# Ejecuta después de crear la app.
+# @name createDeployment
+POST {{baseUrl}}/api/apps/{{createApp.response.body.$.id}}/deployments
 
-### 2. Encolar el segundo deploy
-POST {{baseUrl}}/api/apps/{{createApp.response.body.id}}/deployments
+### 3. Consultar logs de build/deploy
+# Ejecuta después de encolar el deploy y repite mientras siga en curso.
+GET {{baseUrl}}/api/deployments/{{createDeployment.response.body.$.id}}/logs
 
-### 2. Encolar el tercer deploy
-POST {{baseUrl}}/api/apps/{{createApp.response.body.id}}/deployments
+### 4. Consultar el estado y host_port
+# Repite hasta que el estado sea "live" y host_port no sea null.
+# @name deploymentHistory
+GET {{baseUrl}}/api/apps/{{createApp.response.body.$.id}}/deployments
 
-### 3. Consultar el historial
-# Vuelve a ejecutar esta solicitud cada pocos segundos para ver cómo cambian los estados.
-GET {{baseUrl}}/api/apps/{{createApp.response.body.id}}/deployments
+### 5. Probar la app desplegada
+# Usa el host_port del deployment más reciente (primer elemento del historial).
+# Ejecuta después de que deploymentHistory muestre status "live" y host_port.
+GET http://localhost:{{deploymentHistory.response.body.$[0].host_port}}
