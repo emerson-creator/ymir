@@ -12,6 +12,7 @@ type Config struct {
 	HTTPAddr    string
 	DatabaseURL string
 	Workers     int
+	DataDir     string
 }
 
 // Load reads configuration from the environment, applying defaults where safe.
@@ -25,6 +26,7 @@ func Load() (Config, error) {
 		HTTPAddr:    getenv("YMIR_HTTP_ADDR", ":8080"),
 		DatabaseURL: os.Getenv("YMIR_DATABASE_URL"),
 		Workers:     workers,
+		DataDir:     getenv("YMIR_DATA_DIR", "./data"),
 	}
 	if cfg.DatabaseURL == "" {
 		return Config{}, errors.New("YMIR_DATABASE_URL is required")

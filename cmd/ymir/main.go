@@ -7,13 +7,17 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/emerson-creator/ymir/internal/api"
+	"github.com/emerson-creator/ymir/internal/build"
 	"github.com/emerson-creator/ymir/internal/config"
+	"github.com/emerson-creator/ymir/internal/container"
 	"github.com/emerson-creator/ymir/internal/deploy"
 	"github.com/emerson-creator/ymir/internal/store"
 )
@@ -36,6 +40,13 @@ func run(logger *slog.Logger) error {
 		return err
 	}
 
+	// Fail fast if the tools Ymir shells out to are missing.
+	for _, bin := range []string{"git", "docker"} {
+		if _, err := exec.LookPath(bin); err != nil {
+			return fmt.Errorf("%s is required but was not found in PATH", bin)
+		}
+	}
+
 	pool, err := store.Connect(ctx, cfg.DatabaseURL)
 	if err != nil {
 		return err
@@ -55,10 +66,13 @@ func run(logger *slog.Logger) error {
 	}
 
 	// Start the deployment workers.
-	exec := deploy.SimulatedExecutor{BuildTime: 5 * time.Second, DeployTime: 2 * time.Second}
+	logDir := filepath.Join(cfg.DataDir, "logs")
+	builder := &build.Builder{}
+	rt := container.DockerCLI{}
+
 	var wg sync.WaitGroup
 	for i := 1; i <= cfg.Workers; i++ {
-		w := deploy.NewWorker(i, st, exec, logger)
+		w := deploy.NewWorker(i, st, builder, rt, logDir, logger)
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -68,7 +82,7 @@ func run(logger *slog.Logger) error {
 
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
-		Handler:           api.New(st, logger).Routes(),
+		Handler:           api.New(st, logDir, logger).Routes(),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
