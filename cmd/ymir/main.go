@@ -68,13 +68,38 @@ func run(logger *slog.Logger) error {
 
 	rt := container.DockerCLI{}
 
-	// Reverse proxy: load routes before accepting traffic.
+	// Reverse proxy: sync container ports with Docker, then load routes
+	// before accepting traffic.
 	px := proxy.New(st, cfg.AppsDomain, cfg.ProxyAddr, logger)
-	if err := px.Reload(ctx); err != nil {
+	refreshRoutes := func(ctx context.Context) error {
+		if _, err := deploy.ReconcileHostPorts(ctx, st, rt, logger); err != nil {
+			logger.Warn("reconcile host ports failed", "err", err)
+		}
+		return px.Reload(ctx)
+	}
+	if err := refreshRoutes(ctx); err != nil {
 		return err
 	}
 
+	// Periodic refresh: catches containers Docker restarted on a new port,
+	// and any explicit Reload that was missed.
 	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		ticker := time.NewTicker(30 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if err := refreshRoutes(ctx); err != nil && ctx.Err() == nil {
+					logger.Warn("periodic route refresh failed", "err", err)
+				}
+			}
+		}
+	}()
 
 	// Deployment workers.
 	logDir := filepath.Join(cfg.DataDir, "logs")
