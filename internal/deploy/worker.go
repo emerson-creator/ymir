@@ -19,22 +19,30 @@ import (
 
 const healthTimeout = 60 * time.Second
 
+// Router is the part of the reverse proxy the worker needs.
+type Router interface {
+	Reload(ctx context.Context) error
+	URL(appName string) string
+}
+
 // Worker pulls queued deployments from Postgres and drives them through
 // their lifecycle until the context is canceled.
 type Worker struct {
 	store        *store.Store
 	builder      *build.Builder
 	runtime      container.Runtime
+	router       Router
 	logDir       string
 	logger       *slog.Logger
 	pollInterval time.Duration
 }
 
-func NewWorker(id int, st *store.Store, b *build.Builder, rt container.Runtime, logDir string, logger *slog.Logger) *Worker {
+func NewWorker(id int, st *store.Store, b *build.Builder, rt container.Runtime, router Router, logDir string, logger *slog.Logger) *Worker {
 	return &Worker{
 		store:        st,
 		builder:      b,
 		runtime:      rt,
+		router:       router,
 		logDir:       logDir,
 		logger:       logger.With("worker", id),
 		pollInterval: 2 * time.Second,
@@ -145,7 +153,18 @@ func (w *Worker) execute(ctx context.Context, log *slog.Logger, d db.Deployment)
 	step(logs, "Deployment is live at http://127.0.0.1:%d", c.HostPort)
 	log.Info("deployment is live", "host_port", c.HostPort)
 
-	// The new version is serving; now retire the old one(s).
+	// Point traffic at the new container BEFORE stopping the old one.
+	// If the reload fails, keep the old containers: the periodic reload
+	// will switch traffic soon, and killing them now would cause downtime.
+	if err := w.router.Reload(ctx); err != nil {
+		log.Error("reload routes after deploy", "err", err)
+		step(logs, "Deployment is live, but routing will update on the next refresh")
+		return nil
+	}
+	step(logs, "Deployment is live at %s", w.router.URL(app.Name))
+	log.Info("deployment is live", "host_port", c.HostPort)
+
+	// Traffic now goes to the new version; retire the old one(s).
 	for _, old := range superseded {
 		if old.ContainerID != nil {
 			w.removeContainer(ctx, log, *old.ContainerID)
@@ -153,7 +172,6 @@ func (w *Worker) execute(ctx context.Context, log *slog.Logger, d db.Deployment)
 	}
 	return nil
 }
-
 // start runs the container and waits until it answers HTTP requests.
 // If anything fails, the new container is removed.
 func (w *Worker) start(ctx context.Context, app db.App, d db.Deployment, image string, logs io.Writer) (container.Container, error) {

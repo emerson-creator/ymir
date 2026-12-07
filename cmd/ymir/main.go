@@ -19,6 +19,7 @@ import (
 	"github.com/emerson-creator/ymir/internal/config"
 	"github.com/emerson-creator/ymir/internal/container"
 	"github.com/emerson-creator/ymir/internal/deploy"
+	"github.com/emerson-creator/ymir/internal/proxy"
 	"github.com/emerson-creator/ymir/internal/store"
 )
 
@@ -65,14 +66,21 @@ func run(logger *slog.Logger) error {
 		logger.Warn("marked interrupted deployments as failed", "count", n)
 	}
 
-	// Start the deployment workers.
-	logDir := filepath.Join(cfg.DataDir, "logs")
-	builder := &build.Builder{}
 	rt := container.DockerCLI{}
 
+	// Reverse proxy: load routes before accepting traffic.
+	px := proxy.New(st, cfg.AppsDomain, cfg.ProxyAddr, logger)
+	if err := px.Reload(ctx); err != nil {
+		return err
+	}
+
 	var wg sync.WaitGroup
+
+	// Deployment workers.
+	logDir := filepath.Join(cfg.DataDir, "logs")
+	builder := &build.Builder{}
 	for i := 1; i <= cfg.Workers; i++ {
-		w := deploy.NewWorker(i, st, builder, rt, logDir, logger)
+		w := deploy.NewWorker(i, st, builder, rt, px, logDir, logger)
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
