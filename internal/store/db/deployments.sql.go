@@ -137,6 +137,39 @@ func (q *Queries) ListDeploymentsByApp(ctx context.Context, appID uuid.UUID) ([]
 	return items, nil
 }
 
+const listLiveRoutes = `-- name: ListLiveRoutes :many
+SELECT a.name AS app_name, d.host_port
+FROM deployments d
+JOIN apps a ON a.id = d.app_id
+WHERE d.status = 'live' AND d.host_port IS NOT NULL
+`
+
+type ListLiveRoutesRow struct {
+	AppName  string `json:"app_name"`
+	HostPort *int32 `json:"host_port"`
+}
+
+// What the reverse proxy needs: which app is live on which host port.
+func (q *Queries) ListLiveRoutes(ctx context.Context) ([]ListLiveRoutesRow, error) {
+	rows, err := q.db.Query(ctx, listLiveRoutes)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListLiveRoutesRow
+	for rows.Next() {
+		var i ListLiveRoutesRow
+		if err := rows.Scan(&i.AppName, &i.HostPort); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const setDeploymentBuild = `-- name: SetDeploymentBuild :exec
 UPDATE deployments
 SET commit_sha = $1, image_ref = $2

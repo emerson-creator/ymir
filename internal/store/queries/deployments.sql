@@ -58,3 +58,10 @@ SELECT * FROM deployments
 WHERE app_id = @app_id
 ORDER BY created_at DESC
 LIMIT 50;
+
+-- name: ListLiveRoutes :many
+-- What the reverse proxy needs: which app is live on which host port.
+SELECT a.name AS app_name, d.host_port
+FROM deployments d
+JOIN apps a ON a.id = d.app_id
+WHERE d.status = 'live' AND d.host_port IS NOT NULL;
