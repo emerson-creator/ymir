@@ -12,13 +12,13 @@ import (
 
 type Server struct {
 	store  *store.Store
+	logDir string
 	logger *slog.Logger
 }
 
-func New(st *store.Store, logger *slog.Logger) *Server {
-	return &Server{store: st, logger: logger}
+func New(st *store.Store, logDir string, logger *slog.Logger) *Server {
+	return &Server{store: st, logDir: logDir, logger: logger}
 }
-
 func (s *Server) Routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.healthz)
@@ -29,6 +29,7 @@ func (s *Server) Routes() http.Handler {
 
 	mux.HandleFunc("GET /api/apps/{id}/deployments", s.listDeployments)
 	mux.HandleFunc("POST /api/apps/{id}/deployments", s.createDeployment)
+	mux.HandleFunc("GET /api/deployments/{id}/logs", s.deploymentLogs)
 	return mux
 }
 
