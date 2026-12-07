@@ -13,6 +13,8 @@ type Config struct {
 	DatabaseURL string
 	Workers     int
 	DataDir     string
+	ProxyAddr   string
+	AppsDomain  string
 }
 
 // Load reads configuration from the environment, applying defaults where safe.
@@ -21,12 +23,13 @@ func Load() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-
 	cfg := Config{
 		HTTPAddr:    getenv("YMIR_HTTP_ADDR", ":8080"),
 		DatabaseURL: os.Getenv("YMIR_DATABASE_URL"),
 		Workers:     workers,
 		DataDir:     getenv("YMIR_DATA_DIR", "./data"),
+		ProxyAddr:   getenv("YMIR_PROXY_ADDR", ":8000"),
+		AppsDomain:  getenv("YMIR_APPS_DOMAIN", "ymir.localhost"),
 	}
 	if cfg.DatabaseURL == "" {
 		return Config{}, errors.New("YMIR_DATABASE_URL is required")
