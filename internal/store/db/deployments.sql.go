@@ -21,7 +21,7 @@ WHERE id = (
     LIMIT 1
     FOR UPDATE SKIP LOCKED
 )
-RETURNING id, app_id, status, trigger, commit_sha, image_ref, container_id, rollback_of, error, created_at, started_at, finished_at
+RETURNING id, app_id, status, trigger, commit_sha, image_ref, container_id, rollback_of, error, created_at, started_at, finished_at, host_port
 `
 
 // Atomically takes the oldest queued deployment. SKIP LOCKED makes
@@ -42,6 +42,7 @@ func (q *Queries) ClaimNextDeployment(ctx context.Context) (Deployment, error) {
 		&i.CreatedAt,
 		&i.StartedAt,
 		&i.FinishedAt,
+		&i.HostPort,
 	)
 	return i, err
 }
@@ -49,7 +50,7 @@ func (q *Queries) ClaimNextDeployment(ctx context.Context) (Deployment, error) {
 const enqueueDeployment = `-- name: EnqueueDeployment :one
 INSERT INTO deployments (app_id, trigger)
 VALUES ($1, $2)
-RETURNING id, app_id, status, trigger, commit_sha, image_ref, container_id, rollback_of, error, created_at, started_at, finished_at
+RETURNING id, app_id, status, trigger, commit_sha, image_ref, container_id, rollback_of, error, created_at, started_at, finished_at, host_port
 `
 
 type EnqueueDeploymentParams struct {
@@ -73,6 +74,7 @@ func (q *Queries) EnqueueDeployment(ctx context.Context, arg EnqueueDeploymentPa
 		&i.CreatedAt,
 		&i.StartedAt,
 		&i.FinishedAt,
+		&i.HostPort,
 	)
 	return i, err
 }
@@ -95,7 +97,7 @@ func (q *Queries) FailStuckDeployments(ctx context.Context) (int64, error) {
 }
 
 const listDeploymentsByApp = `-- name: ListDeploymentsByApp :many
-SELECT id, app_id, status, trigger, commit_sha, image_ref, container_id, rollback_of, error, created_at, started_at, finished_at FROM deployments
+SELECT id, app_id, status, trigger, commit_sha, image_ref, container_id, rollback_of, error, created_at, started_at, finished_at, host_port FROM deployments
 WHERE app_id = $1
 ORDER BY created_at DESC
 LIMIT 50
@@ -123,6 +125,7 @@ func (q *Queries) ListDeploymentsByApp(ctx context.Context, appID uuid.UUID) ([]
 			&i.CreatedAt,
 			&i.StartedAt,
 			&i.FinishedAt,
+			&i.HostPort,
 		); err != nil {
 			return nil, err
 		}
@@ -134,15 +137,79 @@ func (q *Queries) ListDeploymentsByApp(ctx context.Context, appID uuid.UUID) ([]
 	return items, nil
 }
 
-const supersedeLiveDeployment = `-- name: SupersedeLiveDeployment :exec
+const setDeploymentBuild = `-- name: SetDeploymentBuild :exec
+UPDATE deployments
+SET commit_sha = $1, image_ref = $2
+WHERE id = $3
+`
+
+type SetDeploymentBuildParams struct {
+	CommitSha *string   `json:"commit_sha"`
+	ImageRef  *string   `json:"image_ref"`
+	ID        uuid.UUID `json:"id"`
+}
+
+func (q *Queries) SetDeploymentBuild(ctx context.Context, arg SetDeploymentBuildParams) error {
+	_, err := q.db.Exec(ctx, setDeploymentBuild, arg.CommitSha, arg.ImageRef, arg.ID)
+	return err
+}
+
+const setDeploymentContainer = `-- name: SetDeploymentContainer :exec
+UPDATE deployments
+SET container_id = $1, host_port = $2
+WHERE id = $3
+`
+
+type SetDeploymentContainerParams struct {
+	ContainerID *string   `json:"container_id"`
+	HostPort    *int32    `json:"host_port"`
+	ID          uuid.UUID `json:"id"`
+}
+
+func (q *Queries) SetDeploymentContainer(ctx context.Context, arg SetDeploymentContainerParams) error {
+	_, err := q.db.Exec(ctx, setDeploymentContainer, arg.ContainerID, arg.HostPort, arg.ID)
+	return err
+}
+
+const supersedeLiveDeployment = `-- name: SupersedeLiveDeployment :many
 UPDATE deployments
 SET status = 'superseded'
 WHERE app_id = $1 AND status = 'live'
+RETURNING id, app_id, status, trigger, commit_sha, image_ref, container_id, rollback_of, error, created_at, started_at, finished_at, host_port
 `
 
-func (q *Queries) SupersedeLiveDeployment(ctx context.Context, appID uuid.UUID) error {
-	_, err := q.db.Exec(ctx, supersedeLiveDeployment, appID)
-	return err
+func (q *Queries) SupersedeLiveDeployment(ctx context.Context, appID uuid.UUID) ([]Deployment, error) {
+	rows, err := q.db.Query(ctx, supersedeLiveDeployment, appID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Deployment
+	for rows.Next() {
+		var i Deployment
+		if err := rows.Scan(
+			&i.ID,
+			&i.AppID,
+			&i.Status,
+			&i.Trigger,
+			&i.CommitSha,
+			&i.ImageRef,
+			&i.ContainerID,
+			&i.RollbackOf,
+			&i.Error,
+			&i.CreatedAt,
+			&i.StartedAt,
+			&i.FinishedAt,
+			&i.HostPort,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const updateDeploymentStatus = `-- name: UpdateDeploymentStatus :one
@@ -154,7 +221,7 @@ SET status      = $1::text,
         ELSE finished_at
     END
 WHERE id = $3 AND status = $4::text
-RETURNING id, app_id, status, trigger, commit_sha, image_ref, container_id, rollback_of, error, created_at, started_at, finished_at
+RETURNING id, app_id, status, trigger, commit_sha, image_ref, container_id, rollback_of, error, created_at, started_at, finished_at, host_port
 `
 
 type UpdateDeploymentStatusParams struct {
@@ -186,6 +253,7 @@ func (q *Queries) UpdateDeploymentStatus(ctx context.Context, arg UpdateDeployme
 		&i.CreatedAt,
 		&i.StartedAt,
 		&i.FinishedAt,
+		&i.HostPort,
 	)
 	return i, err
 }

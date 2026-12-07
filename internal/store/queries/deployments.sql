@@ -29,10 +29,21 @@ SET status      = @to_status::text,
 WHERE id = @id AND status = @from_status::text
 RETURNING *;
 
--- name: SupersedeLiveDeployment :exec
+-- name: SupersedeLiveDeployment :many
 UPDATE deployments
 SET status = 'superseded'
-WHERE app_id = @app_id AND status = 'live';
+WHERE app_id = @app_id AND status = 'live'
+RETURNING *;
+
+-- name: SetDeploymentBuild :exec
+UPDATE deployments
+SET commit_sha = @commit_sha, image_ref = @image_ref
+WHERE id = @id;
+
+-- name: SetDeploymentContainer :exec
+UPDATE deployments
+SET container_id = @container_id, host_port = @host_port
+WHERE id = @id;
 
 -- name: FailStuckDeployments :execrows
 -- On startup: anything still building/deploying was interrupted by a restart.
