@@ -19,7 +19,9 @@ import (
 	"github.com/emerson-creator/ymir/internal/config"
 	"github.com/emerson-creator/ymir/internal/container"
 	"github.com/emerson-creator/ymir/internal/deploy"
+	"github.com/emerson-creator/ymir/internal/envvars"
 	"github.com/emerson-creator/ymir/internal/proxy"
+	"github.com/emerson-creator/ymir/internal/secrets"
 	"github.com/emerson-creator/ymir/internal/store"
 )
 
@@ -68,6 +70,12 @@ func run(logger *slog.Logger) error {
 
 	rt := container.DockerCLI{}
 
+	box, err := secrets.NewBox(cfg.SecretKey)
+	if err != nil {
+		return err
+	}
+	env := envvars.New(st, box)
+
 	// Reverse proxy: sync container ports with Docker, then load routes
 	// before accepting traffic.
 	px := proxy.New(st, cfg.AppsDomain, cfg.ProxyAddr, logger)
@@ -103,9 +111,17 @@ func run(logger *slog.Logger) error {
 
 	// Deployment workers.
 	logDir := filepath.Join(cfg.DataDir, "logs")
-	builder := &build.Builder{}
+	deps := deploy.Deps{
+		Store:   st,
+		Builder: &build.Builder{},
+		Runtime: container.DockerCLI{},
+		Router:  px,
+		Env:     env,
+		LogDir:  logDir,
+		Logger:  logger,
+	}
 	for i := 1; i <= cfg.Workers; i++ {
-		w := deploy.NewWorker(i, st, builder, rt, px, logDir, logger)
+		w := deploy.NewWorker(i, deps)
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -117,7 +133,7 @@ func run(logger *slog.Logger) error {
 	servers := map[string]*http.Server{
 		"api": {
 			Addr:              cfg.HTTPAddr,
-			Handler:           api.New(st, logDir, logger).Routes(),
+			Handler:           api.New(st, env, logDir, logger).Routes(),
 			ReadHeaderTimeout: 5 * time.Second,
 		},
 		"proxy": {

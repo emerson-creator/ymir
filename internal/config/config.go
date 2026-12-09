@@ -2,6 +2,7 @@
 package config
 
 import (
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"os"
@@ -15,6 +16,7 @@ type Config struct {
 	DataDir     string
 	ProxyAddr   string
 	AppsDomain  string
+	SecretKey   []byte // 32 bytes, encrypts environment variables at rest
 }
 
 // Load reads configuration from the environment, applying defaults where safe.
@@ -23,6 +25,13 @@ func Load() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+
+	secretKey, err := base64.StdEncoding.DecodeString(os.Getenv("YMIR_SECRET_KEY"))
+	if err != nil || len(secretKey) != 32 {
+		return Config{}, errors.New("YMIR_SECRET_KEY must be 32 random bytes, base64-encoded " +
+			"(generate one with: openssl rand -base64 32)")
+	}
+
 	cfg := Config{
 		HTTPAddr:    getenv("YMIR_HTTP_ADDR", ":8080"),
 		DatabaseURL: os.Getenv("YMIR_DATABASE_URL"),
@@ -30,6 +39,7 @@ func Load() (Config, error) {
 		DataDir:     getenv("YMIR_DATA_DIR", "./data"),
 		ProxyAddr:   getenv("YMIR_PROXY_ADDR", ":8000"),
 		AppsDomain:  getenv("YMIR_APPS_DOMAIN", "ymir.localhost"),
+		SecretKey:   secretKey,
 	}
 	if cfg.DatabaseURL == "" {
 		return Config{}, errors.New("YMIR_DATABASE_URL is required")

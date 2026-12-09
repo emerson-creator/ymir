@@ -7,30 +7,18 @@ import (
 	"net/http"
 	"os"
 
-	"github.com/jackc/pgx/v5"
-
 	"github.com/emerson-creator/ymir/internal/deploy"
 	"github.com/emerson-creator/ymir/internal/store/db"
 )
 
 func (s *Server) createDeployment(w http.ResponseWriter, r *http.Request) {
-	appID, ok := pathUUID(r, "id")
+	app, ok := s.requireApp(w, r)
 	if !ok {
-		writeError(w, http.StatusBadRequest, "invalid app id")
-		return
-	}
-	if _, err := s.store.GetApp(r.Context(), appID); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			writeError(w, http.StatusNotFound, "app not found")
-			return
-		}
-		s.logger.Error("get app", "err", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
 
 	d, err := s.store.EnqueueDeployment(r.Context(), db.EnqueueDeploymentParams{
-		AppID:   appID,
+		AppID:   app.ID,
 		Trigger: "manual",
 	})
 	if err != nil {

@@ -74,20 +74,30 @@ func (s *Server) listApps(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) getApp(w http.ResponseWriter, r *http.Request) {
+	app, ok := s.requireApp(w, r)
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, app)
+}
+
+// requireApp loads the app named by the {id} path parameter. When it can't,
+// it writes the error response itself and returns ok=false.
+func (s *Server) requireApp(w http.ResponseWriter, r *http.Request) (db.App, bool) {
 	id, ok := pathUUID(r, "id")
 	if !ok {
 		writeError(w, http.StatusBadRequest, "invalid app id")
-		return
+		return db.App{}, false
 	}
 	app, err := s.store.GetApp(r.Context(), id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "app not found")
-		return
+		return db.App{}, false
 	}
 	if err != nil {
 		s.logger.Error("get app", "err", err)
 		writeError(w, http.StatusInternalServerError, "internal error")
-		return
+		return db.App{}, false
 	}
-	writeJSON(w, http.StatusOK, app)
+	return app, true
 }

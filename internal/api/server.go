@@ -7,18 +7,21 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/emerson-creator/ymir/internal/envvars"
 	"github.com/emerson-creator/ymir/internal/store"
 )
 
 type Server struct {
 	store  *store.Store
+	env    *envvars.Service
 	logDir string
 	logger *slog.Logger
 }
 
-func New(st *store.Store, logDir string, logger *slog.Logger) *Server {
-	return &Server{store: st, logDir: logDir, logger: logger}
+func New(st *store.Store, env *envvars.Service, logDir string, logger *slog.Logger) *Server {
+	return &Server{store: st, env: env, logDir: logDir, logger: logger}
 }
+
 func (s *Server) Routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.healthz)
@@ -30,6 +33,10 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/apps/{id}/deployments", s.listDeployments)
 	mux.HandleFunc("POST /api/apps/{id}/deployments", s.createDeployment)
 	mux.HandleFunc("GET /api/deployments/{id}/logs", s.deploymentLogs)
+
+	mux.HandleFunc("GET /api/apps/{id}/env", s.listEnv)
+	mux.HandleFunc("PUT /api/apps/{id}/env", s.setEnv)
+	mux.HandleFunc("DELETE /api/apps/{id}/env/{key}", s.deleteEnv)
 	return mux
 }
 

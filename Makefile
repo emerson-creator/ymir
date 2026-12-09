@@ -1,3 +1,6 @@
+-include .env
+export
+
 DATABASE_URL ?= postgres://ymir:ymir@localhost:5432/ymir?sslmode=disable
 
 .PHONY: db-up db-down migrate-up migrate-down run test
