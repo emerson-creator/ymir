@@ -24,6 +24,21 @@ func (s *Store) Ping(ctx context.Context) error {
 	return s.pool.Ping(ctx)
 }
 
+// InTx runs fn inside a transaction. It commits if fn returns nil and rolls
+// back otherwise.
+func (s *Store) InTx(ctx context.Context, fn func(q *db.Queries) error) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback(ctx) // no-op once committed
+
+	if err := fn(s.Queries.WithTx(tx)); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
 // PromoteToLive marks the app's current live deployment as superseded and
 // makes deploymentID live, atomically. It returns the new live deployment and
 // the ones it replaced, so the caller can stop their containers.
