@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/emerson-creator/ymir/internal/build"
@@ -25,26 +26,44 @@ type Router interface {
 	URL(appName string) string
 }
 
+// Deps groups everything a Worker needs. A struct scales better than a
+// constructor with eight positional parameters.
+type Deps struct {
+	Store   *store.Store
+	Builder *build.Builder
+	Runtime container.Runtime
+	Router  Router
+	Env     EnvSource
+	LogDir  string
+	Logger  *slog.Logger
+}
+
+// EnvSource provides the decrypted environment variables of an app.
+type EnvSource interface {
+	Map(ctx context.Context, appID uuid.UUID) (map[string]string, error)
+}
+
 // Worker pulls queued deployments from Postgres and drives them through
 // their lifecycle until the context is canceled.
 type Worker struct {
 	store        *store.Store
 	builder      *build.Builder
 	runtime      container.Runtime
+	env          EnvSource
 	router       Router
 	logDir       string
 	logger       *slog.Logger
 	pollInterval time.Duration
 }
-
-func NewWorker(id int, st *store.Store, b *build.Builder, rt container.Runtime, router Router, logDir string, logger *slog.Logger) *Worker {
+func NewWorker(id int, d Deps) *Worker {
 	return &Worker{
-		store:        st,
-		builder:      b,
-		runtime:      rt,
-		router:       router,
-		logDir:       logDir,
-		logger:       logger.With("worker", id),
+		store:        d.Store,
+		builder:      d.Builder,
+		runtime:      d.Runtime,
+		router:       d.Router,
+		env:          d.Env,
+		logDir:       d.LogDir,
+		logger:       d.Logger.With("worker", id),
 		pollInterval: 2 * time.Second,
 	}
 }
@@ -180,12 +199,19 @@ func (w *Worker) start(ctx context.Context, app db.App, d db.Deployment, image s
 	}
 	port := int(*app.Port)
 
-	step(logs, "Starting container from %s", image)
+	env, err := w.env.Map(ctx, app.ID)
+	if err != nil {
+		return container.Container{}, fmt.Errorf("load environment variables: %w", err)
+	}
+	env["PORT"] = strconv.Itoa(port) // always set by Ymir
+
+	// Only the count is logged: values may be secrets.
+	step(logs, "Starting container from %s with %d environment variable(s)", image, len(env))
 	c, err := w.runtime.Run(ctx, container.Spec{
 		Name:  fmt.Sprintf("ymir-%s-%s", app.Name, d.ID.String()[:8]),
 		Image: image,
 		Port:  port,
-		Env:   map[string]string{"PORT": strconv.Itoa(port)},
+		Env:   env,
 		Labels: map[string]string{
 			"ymir.app":        app.Name,
 			"ymir.deployment": d.ID.String(),
