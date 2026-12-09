@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -26,8 +27,13 @@ func (d DockerCLI) Run(ctx context.Context, spec Spec) (Container, error) {
 		// apps are reached through Ymir, never directly from outside.
 		"--publish", fmt.Sprintf("127.0.0.1::%d", spec.Port),
 	}
-	for k, v := range spec.Env {
-		args = append(args, "--env", k+"="+v)
+	if len(spec.Env) > 0 {
+		envFile, err := writeEnvFile(spec.Env)
+		if err != nil {
+			return Container{}, err
+		}
+		defer os.Remove(envFile)
+		args = append(args, "--env-file", envFile)
 	}
 	for k, v := range spec.Labels {
 		args = append(args, "--label", k+"="+v)
@@ -75,6 +81,31 @@ func (DockerCLI) Logs(ctx context.Context, id string, tail int, w io.Writer) err
 	cmd := exec.CommandContext(ctx, "docker", "logs", "--tail", strconv.Itoa(tail), id)
 	cmd.Stdout, cmd.Stderr = w, w
 	return cmd.Run()
+}
+
+// writeEnvFile writes env vars to a private temp file (mode 0600).
+// Passing them as --env KEY=VALUE arguments would expose secret values to
+// anyone on the host who can list processes (ps aux).
+func writeEnvFile(env map[string]string) (path string, err error) {
+	f, err := os.CreateTemp("", "ymir-env-*")
+	if err != nil {
+		return "", fmt.Errorf("create env file: %w", err)
+	}
+	defer func() {
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+		if err != nil {
+			os.Remove(f.Name())
+		}
+	}()
+
+	for k, v := range env {
+		if _, err = fmt.Fprintf(f, "%s=%s\n", k, v); err != nil {
+			return "", fmt.Errorf("write env file: %w", err)
+		}
+	}
+	return f.Name(), nil
 }
 
 // docker runs a docker command and returns its stdout. On failure the error
