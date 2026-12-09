@@ -1,32 +1,67 @@
 @baseUrl = http://localhost:8080
 
-### 1. Crear la app
-# Si ya existe una app llamada "hello", cambia el nombre antes de ejecutar.
-# @name createApp
-POST {{baseUrl}}/api/apps
+### 1. Recuperar el ID de la app existente "hello"
+# Esta consulta se ejecuta una vez; las solicitudes siguientes reutilizan su respuesta.
+# @name getApps
+GET {{baseUrl}}/api/apps
+
+### 2. Guardar variables de entorno
+# Los cambios se aplican en el siguiente deploy.
+PUT {{baseUrl}}/api/apps/1326940f-919a-4806-b2ea-fd1b715849a9/env
 Content-Type: application/json
 
 {
-  "name": "hello",
-  "repo_url": "https://github.com/emerson-creator/ymir-hello",
-  "port": 8080
+  "vars": {
+    "GREETING": "hola desde Cali",
+    "DB_PASSWORD": "super-secreto"
+  }
 }
 
-### 2. Encolar un deploy
-# Ejecuta después de crear la app.
-# @name createDeployment
-POST {{baseUrl}}/api/apps/{{createApp.response.body.$.id}}/deployments
+### 3. Listar variables sin mostrar sus valores
+GET {{baseUrl}}/api/apps/1326940f-919a-4806-b2ea-fd1b715849a9/env
 
-### 3. Consultar logs de build/deploy
+### 4. Listar variables mostrando sus valores
+GET {{baseUrl}}/api/apps/1326940f-919a-4806-b2ea-fd1b715849a9/env?reveal=true
+
+### 5. Validar variables reservadas (debe responder 400)
+PUT {{baseUrl}}/api/apps/1326940f-919a-4806-b2ea-fd1b715849a9/env
+Content-Type: application/json
+
+{
+  "vars": {
+    "PORT": "3000"
+  }
+}
+
+### 6. Validar nombres de variable (debe responder 400)
+PUT {{baseUrl}}/api/apps/1326940f-919a-4806-b2ea-fd1b715849a9/env
+Content-Type: application/json
+
+{
+  "vars": {
+    "MI-VAR": "x"
+  }
+}
+
+### 7. Encolar un deploy
+# Ejecuta después de guardar las variables.
+# @name createDeployment
+POST {{baseUrl}}/api/apps/1326940f-919a-4806-b2ea-fd1b715849a9/deployments
+
+### 8. Consultar logs de build/deploy
 # Ejecuta después de encolar el deploy y repite mientras siga en curso.
 GET {{baseUrl}}/api/deployments/{{createDeployment.response.body.$.id}}/logs
 
-### 4. Consultar el estado y host_port
+### 9. Consultar el estado y host_port
 # Repite hasta que el estado sea "live" y host_port no sea null.
 # @name deploymentHistory
-GET {{baseUrl}}/api/apps/{{createApp.response.body.$.id}}/deployments
+GET {{baseUrl}}/api/apps/{{getApps.response.body.$[?(@.name=='ymir-hello')].id[0]}}/deployments
 
-### 5. Probar la app desplegada
+### 10. Probar la app desplegada por host_port
 # Usa el host_port del deployment más reciente (primer elemento del historial).
 # Ejecuta después de que deploymentHistory muestre status "live" y host_port.
 GET http://localhost:{{deploymentHistory.response.body.$[0].host_port}}
+
+### 11. Probar la app desplegada por hostname
+GET http://hello.ymir.localhost:8000
+  
