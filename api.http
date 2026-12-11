@@ -64,4 +64,16 @@ GET http://localhost:{{deploymentHistory.response.body.$[0].host_port}}
 
 ### 11. Probar la app desplegada por hostname
 GET http://hello.ymir.localhost:8000
-  
+
+
+### 12. Rollback a un deployment anterior
+# Usa un ID de deployment (no el ID de la app) con status "superseded".
+POST {{baseUrl}}/api/deployments/7f57a66c-abb5-4607-9dfe-6974c8ce29ef/rollback
+
+### 13. Rollback inválido: a uno live (debe responder 409)
+# Este es el ID del deployment live del historial de ejemplo.
+POST {{baseUrl}}/api/deployments/3c81be7c-6804-44e6-998f-6ec52d542cbe/rollback
+
+### Historial de deployments
+# Ejecuta después de un rollback exitoso para ver el historial actualizado.
+GET {{baseUrl}}/api/apps/1326940f-919a-4806-b2ea-fd1b715849a9/deployments

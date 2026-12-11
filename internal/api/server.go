@@ -33,6 +33,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/apps/{id}/deployments", s.listDeployments)
 	mux.HandleFunc("POST /api/apps/{id}/deployments", s.createDeployment)
 	mux.HandleFunc("GET /api/deployments/{id}/logs", s.deploymentLogs)
+	mux.HandleFunc("POST /api/deployments/{id}/rollback", s.rollbackDeployment)
 
 	mux.HandleFunc("GET /api/apps/{id}/env", s.listEnv)
 	mux.HandleFunc("PUT /api/apps/{id}/env", s.setEnv)

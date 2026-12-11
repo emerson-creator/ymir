@@ -8,7 +8,7 @@ import (
 	"os"
 
 	"github.com/emerson-creator/ymir/internal/deploy"
-	"github.com/emerson-creator/ymir/internal/store/db"
+	"github.com/jackc/pgx/v5"
 )
 
 func (s *Server) createDeployment(w http.ResponseWriter, r *http.Request) {
@@ -17,10 +17,7 @@ func (s *Server) createDeployment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	d, err := s.store.EnqueueDeployment(r.Context(), db.EnqueueDeploymentParams{
-		AppID:   app.ID,
-		Trigger: "manual",
-	})
+	d, err := s.store.QueueDeployment(r.Context(), app.ID, "manual")
 	if err != nil {
 		s.logger.Error("enqueue deployment", "err", err)
 		writeError(w, http.StatusInternalServerError, "internal error")
@@ -66,4 +63,40 @@ func (s *Server) deploymentLogs(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	_, _ = io.Copy(w, f)
+}
+
+func (s *Server) rollbackDeployment(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathUUID(r, "id")
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid deployment id")
+		return
+	}
+	target, err := s.store.GetDeployment(r.Context(), id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "deployment not found")
+		return
+	}
+	if err != nil {
+		s.logger.Error("get deployment", "err", err)
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+
+	// Only versions that actually served traffic are safe targets.
+	switch {
+	case target.Status == "live":
+		writeError(w, http.StatusConflict, "this deployment is already live")
+		return
+	case target.Status != "superseded" || target.ImageRef == nil:
+		writeError(w, http.StatusConflict, "only deployments that were previously live can be rolled back to")
+		return
+	}
+
+	d, err := s.store.QueueRollback(r.Context(), target)
+	if err != nil {
+		s.logger.Error("queue rollback", "err", err)
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	writeJSON(w, http.StatusAccepted, d)
 }
