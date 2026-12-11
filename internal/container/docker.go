@@ -77,6 +77,17 @@ func (DockerCLI) Remove(ctx context.Context, id string) error {
 	return err
 }
 
+func (DockerCLI) ImageExists(ctx context.Context, ref string) (bool, error) {
+	_, err := docker(ctx, "image", "inspect", "--format", "{{.Id}}", ref)
+	if err == nil {
+		return true, nil
+	}
+	if strings.Contains(err.Error(), "No such image") {
+		return false, nil
+	}
+	return false, err
+}
+
 func (DockerCLI) Logs(ctx context.Context, id string, tail int, w io.Writer) error {
 	cmd := exec.CommandContext(ctx, "docker", "logs", "--tail", strconv.Itoa(tail), id)
 	cmd.Stdout, cmd.Stderr = w, w

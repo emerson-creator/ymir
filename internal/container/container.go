@@ -32,4 +32,6 @@ type Runtime interface {
 	// HostPort reports the host port currently mapped to the container port.
 	// It can change when Docker restarts the container.
 	HostPort(ctx context.Context, id string, port int) (int, error)
+	// ImageExists reports whether an image is available locally.
+	ImageExists(ctx context.Context, ref string) (bool, error)
 }
