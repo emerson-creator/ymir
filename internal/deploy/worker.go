@@ -115,11 +115,18 @@ func (w *Worker) processNext(ctx context.Context) (bool, error) {
 	return true, w.execute(ctx, log, d)
 }
 
-// execute runs a claimed deployment: build, start, health check, go live.
+// triggerRollback marks deployments that redeploy an existing image.
+const triggerRollback = "rollback"
+
+// execute runs a claimed deployment: build (or reuse an image when rolling
+// back), start, health check, go live.
 func (w *Worker) execute(ctx context.Context, log *slog.Logger, d db.Deployment) error {
+	// The claim already moved it: "building", or "deploying" for rollbacks.
+	current := Status(d.Status)
+
 	logs, err := openLog(w.logDir, d.ID)
 	if err != nil {
-		return w.fail(ctx, log, d, StatusBuilding, fmt.Errorf("open log file: %w", err))
+		return w.fail(ctx, log, d, current, fmt.Errorf("open log file: %w", err))
 	}
 	defer logs.Close()
 
@@ -133,29 +140,28 @@ func (w *Worker) execute(ctx context.Context, log *slog.Logger, d db.Deployment)
 
 	app, err := w.store.GetApp(ctx, d.AppID)
 	if err != nil {
-		return failAt(StatusBuilding, fmt.Errorf("load app: %w", err))
+		return failAt(current, fmt.Errorf("load app: %w", err))
 	}
 
-	// --- Build ---
-	res, err := w.builder.Build(ctx, app, d.ID, logs)
-	if err != nil {
-		return failAt(StatusBuilding, err)
+	// --- Get an image: build it, or reuse the old one on rollback ---
+	var image string
+	if d.Trigger == triggerRollback {
+		image, err = w.rollbackImage(ctx, d, logs)
+		if err != nil {
+			return failAt(StatusDeploying, err)
+		}
+	} else {
+		image, err = w.build(ctx, log, app, d, logs)
+		if err != nil {
+			return failAt(StatusBuilding, err)
+		}
+		if err := w.move(ctx, d, StatusBuilding, StatusDeploying); err != nil {
+			return err
+		}
 	}
-	err = w.store.SetDeploymentBuild(ctx, db.SetDeploymentBuildParams{
-		ID:        d.ID,
-		CommitSha: &res.CommitSHA,
-		ImageRef:  &res.ImageRef,
-	})
-	if err != nil {
-		return failAt(StatusBuilding, fmt.Errorf("save build result: %w", err))
-	}
-	if err := w.move(ctx, d, StatusBuilding, StatusDeploying); err != nil {
-		return err
-	}
-	log.Info("build finished", "image", res.ImageRef)
 
 	// --- Deploy ---
-	c, err := w.start(ctx, app, d, res.ImageRef, logs)
+	c, err := w.start(ctx, app, d, image, logs)
 	if err != nil {
 		return failAt(StatusDeploying, err)
 	}
@@ -169,8 +175,6 @@ func (w *Worker) execute(ctx context.Context, log *slog.Logger, d db.Deployment)
 		w.removeContainer(ctx, log, c.ID)
 		return failAt(StatusDeploying, fmt.Errorf("promote to live: %w", err))
 	}
-	step(logs, "Deployment is live at http://127.0.0.1:%d", c.HostPort)
-	log.Info("deployment is live", "host_port", c.HostPort)
 
 	// Point traffic at the new container BEFORE stopping the old one.
 	// If the reload fails, keep the old containers: the periodic reload
@@ -190,6 +194,55 @@ func (w *Worker) execute(ctx context.Context, log *slog.Logger, d db.Deployment)
 		}
 	}
 	return nil
+}
+
+// build clones and builds the app, and records the result.
+func (w *Worker) build(ctx context.Context, log *slog.Logger, app db.App, d db.Deployment, logs io.Writer) (string, error) {
+	res, err := w.builder.Build(ctx, app, d.ID, logs)
+	if err != nil {
+		return "", err
+	}
+	err = w.store.SetDeploymentBuild(ctx, db.SetDeploymentBuildParams{
+		ID:        d.ID,
+		CommitSha: &res.CommitSHA,
+		ImageRef:  &res.ImageRef,
+	})
+	if err != nil {
+		return "", fmt.Errorf("save build result: %w", err)
+	}
+	log.Info("build finished", "image", res.ImageRef)
+	return res.ImageRef, nil
+}
+
+// rollbackImage returns the image to redeploy, checking it still exists.
+func (w *Worker) rollbackImage(ctx context.Context, d db.Deployment, logs io.Writer) (string, error) {
+	if d.ImageRef == nil || d.RollbackOf == nil {
+		return "", errors.New("rollback has no source deployment or image")
+	}
+	image := *d.ImageRef
+
+	commit := "unknown"
+	if d.CommitSha != nil {
+		commit = shortSHA(*d.CommitSha)
+	}
+	step(logs, "Rolling back to deployment %s (commit %s); skipping build", d.RollbackOf.String()[:8], commit)
+	step(logs, "Environment variables are the current ones, not those of the old deployment")
+
+	ok, err := w.runtime.ImageExists(ctx, image)
+	if err != nil {
+		return "", fmt.Errorf("check image: %w", err)
+	}
+	if !ok {
+		return "", fmt.Errorf("image %s no longer exists; redeploy from source instead", image)
+	}
+	return image, nil
+}
+
+func shortSHA(sha string) string {
+	if len(sha) > 7 {
+		return sha[:7]
+	}
+	return sha
 }
 // start runs the container and waits until it answers HTTP requests.
 // If anything fails, the new container is removed.
