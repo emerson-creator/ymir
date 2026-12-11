@@ -75,3 +75,44 @@ func (s *Store) PromoteToLive(ctx context.Context, appID, deploymentID uuid.UUID
 	}
 	return live, superseded, nil
 }
+
+// QueueDeployment enqueues a build-and-deploy of the app.
+func (s *Store) QueueDeployment(ctx context.Context, appID uuid.UUID, trigger string) (db.Deployment, error) {
+	return s.queue(ctx, appID, func(q *db.Queries) (db.Deployment, error) {
+		return q.EnqueueDeployment(ctx, db.EnqueueDeploymentParams{AppID: appID, Trigger: trigger})
+	})
+}
+
+// QueueRollback enqueues a deployment that redeploys target's image.
+func (s *Store) QueueRollback(ctx context.Context, target db.Deployment) (db.Deployment, error) {
+	return s.queue(ctx, target.AppID, func(q *db.Queries) (db.Deployment, error) {
+		return q.EnqueueRollback(ctx, db.EnqueueRollbackParams{
+			AppID:      target.AppID,
+			RollbackOf: &target.ID,
+			ImageRef:   target.ImageRef,
+			CommitSha:  target.CommitSha,
+		})
+	})
+}
+
+// queue cancels the app's deployments that are still waiting and inserts a
+// new one, atomically. Locking the app row means two requests arriving at
+// the same time can't both survive: the second one cancels the first.
+func (s *Store) queue(ctx context.Context, appID uuid.UUID, insert func(q *db.Queries) (db.Deployment, error)) (db.Deployment, error) {
+	var d db.Deployment
+	err := s.InTx(ctx, func(q *db.Queries) error {
+		if _, err := q.LockApp(ctx, appID); err != nil {
+			return fmt.Errorf("lock app: %w", err)
+		}
+		if _, err := q.CancelQueuedDeployments(ctx, appID); err != nil {
+			return fmt.Errorf("cancel queued deployments: %w", err)
+		}
+		var err error
+		d, err = insert(q)
+		if err != nil {
+			return fmt.Errorf("insert deployment: %w", err)
+		}
+		return nil
+	})
+	return d, err
+}

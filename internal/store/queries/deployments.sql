@@ -6,8 +6,10 @@ RETURNING *;
 -- name: ClaimNextDeployment :one
 -- Atomically takes the oldest queued deployment. SKIP LOCKED makes
 -- concurrent workers skip rows another worker is claiming instead of waiting.
+-- Rollbacks reuse an existing image, so they skip straight to 'deploying'.
 UPDATE deployments
-SET status = 'building', started_at = now()
+SET status = CASE WHEN trigger = 'rollback' THEN 'deploying' ELSE 'building' END,
+    started_at = now()
 WHERE id = (
     SELECT id FROM deployments
     WHERE status = 'queued'
@@ -78,3 +80,20 @@ WHERE d.status = 'live' AND d.container_id IS NOT NULL AND a.port IS NOT NULL;
 UPDATE deployments
 SET host_port = @host_port
 WHERE id = @id;
+
+-- name: GetDeployment :one
+SELECT * FROM deployments WHERE id = @id;
+
+-- name: EnqueueRollback :one
+-- A rollback is a new deployment that reuses the image of an older one.
+INSERT INTO deployments (app_id, trigger, rollback_of, image_ref, commit_sha)
+VALUES (@app_id, 'rollback', @rollback_of, @image_ref, @commit_sha)
+RETURNING *;
+
+-- name: CancelQueuedDeployments :execrows
+-- Only the newest request matters: older ones still waiting are dropped.
+UPDATE deployments
+SET status = 'canceled',
+    error = 'canceled: a newer deployment was requested',
+    finished_at = now()
+WHERE app_id = @app_id AND status = 'queued';

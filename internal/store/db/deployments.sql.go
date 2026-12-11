@@ -11,9 +11,27 @@ import (
 	"github.com/google/uuid"
 )
 
+const cancelQueuedDeployments = `-- name: CancelQueuedDeployments :execrows
+UPDATE deployments
+SET status = 'canceled',
+    error = 'canceled: a newer deployment was requested',
+    finished_at = now()
+WHERE app_id = $1 AND status = 'queued'
+`
+
+// Only the newest request matters: older ones still waiting are dropped.
+func (q *Queries) CancelQueuedDeployments(ctx context.Context, appID uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, cancelQueuedDeployments, appID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const claimNextDeployment = `-- name: ClaimNextDeployment :one
 UPDATE deployments
-SET status = 'building', started_at = now()
+SET status = CASE WHEN trigger = 'rollback' THEN 'deploying' ELSE 'building' END,
+    started_at = now()
 WHERE id = (
     SELECT id FROM deployments
     WHERE status = 'queued'
@@ -26,6 +44,7 @@ RETURNING id, app_id, status, trigger, commit_sha, image_ref, container_id, roll
 
 // Atomically takes the oldest queued deployment. SKIP LOCKED makes
 // concurrent workers skip rows another worker is claiming instead of waiting.
+// Rollbacks reuse an existing image, so they skip straight to 'deploying'.
 func (q *Queries) ClaimNextDeployment(ctx context.Context) (Deployment, error) {
 	row := q.db.QueryRow(ctx, claimNextDeployment)
 	var i Deployment
@@ -79,6 +98,46 @@ func (q *Queries) EnqueueDeployment(ctx context.Context, arg EnqueueDeploymentPa
 	return i, err
 }
 
+const enqueueRollback = `-- name: EnqueueRollback :one
+INSERT INTO deployments (app_id, trigger, rollback_of, image_ref, commit_sha)
+VALUES ($1, 'rollback', $2, $3, $4)
+RETURNING id, app_id, status, trigger, commit_sha, image_ref, container_id, rollback_of, error, created_at, started_at, finished_at, host_port
+`
+
+type EnqueueRollbackParams struct {
+	AppID      uuid.UUID  `json:"app_id"`
+	RollbackOf *uuid.UUID `json:"rollback_of"`
+	ImageRef   *string    `json:"image_ref"`
+	CommitSha  *string    `json:"commit_sha"`
+}
+
+// A rollback is a new deployment that reuses the image of an older one.
+func (q *Queries) EnqueueRollback(ctx context.Context, arg EnqueueRollbackParams) (Deployment, error) {
+	row := q.db.QueryRow(ctx, enqueueRollback,
+		arg.AppID,
+		arg.RollbackOf,
+		arg.ImageRef,
+		arg.CommitSha,
+	)
+	var i Deployment
+	err := row.Scan(
+		&i.ID,
+		&i.AppID,
+		&i.Status,
+		&i.Trigger,
+		&i.CommitSha,
+		&i.ImageRef,
+		&i.ContainerID,
+		&i.RollbackOf,
+		&i.Error,
+		&i.CreatedAt,
+		&i.StartedAt,
+		&i.FinishedAt,
+		&i.HostPort,
+	)
+	return i, err
+}
+
 const failStuckDeployments = `-- name: FailStuckDeployments :execrows
 UPDATE deployments
 SET status = 'failed',
@@ -94,6 +153,31 @@ func (q *Queries) FailStuckDeployments(ctx context.Context) (int64, error) {
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const getDeployment = `-- name: GetDeployment :one
+SELECT id, app_id, status, trigger, commit_sha, image_ref, container_id, rollback_of, error, created_at, started_at, finished_at, host_port FROM deployments WHERE id = $1
+`
+
+func (q *Queries) GetDeployment(ctx context.Context, id uuid.UUID) (Deployment, error) {
+	row := q.db.QueryRow(ctx, getDeployment, id)
+	var i Deployment
+	err := row.Scan(
+		&i.ID,
+		&i.AppID,
+		&i.Status,
+		&i.Trigger,
+		&i.CommitSha,
+		&i.ImageRef,
+		&i.ContainerID,
+		&i.RollbackOf,
+		&i.Error,
+		&i.CreatedAt,
+		&i.StartedAt,
+		&i.FinishedAt,
+		&i.HostPort,
+	)
+	return i, err
 }
 
 const listDeploymentsByApp = `-- name: ListDeploymentsByApp :many
