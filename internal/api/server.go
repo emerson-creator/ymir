@@ -8,18 +8,20 @@ import (
 	"time"
 
 	"github.com/emerson-creator/ymir/internal/envvars"
+	"github.com/emerson-creator/ymir/internal/logstream"
 	"github.com/emerson-creator/ymir/internal/store"
 )
 
 type Server struct {
 	store  *store.Store
 	env    *envvars.Service
+	hub    *logstream.Hub
 	logDir string
 	logger *slog.Logger
 }
 
-func New(st *store.Store, env *envvars.Service, logDir string, logger *slog.Logger) *Server {
-	return &Server{store: st, env: env, logDir: logDir, logger: logger}
+func New(st *store.Store, env *envvars.Service, hub *logstream.Hub, logDir string, logger *slog.Logger) *Server {
+	return &Server{store: st, env: env, hub: hub, logDir: logDir, logger: logger}
 }
 
 func (s *Server) Routes() http.Handler {
@@ -33,6 +35,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/apps/{id}/deployments", s.listDeployments)
 	mux.HandleFunc("POST /api/apps/{id}/deployments", s.createDeployment)
 	mux.HandleFunc("GET /api/deployments/{id}/logs", s.deploymentLogs)
+	mux.HandleFunc("GET /api/deployments/{id}/logs/stream", s.streamDeploymentLogs)
 	mux.HandleFunc("POST /api/deployments/{id}/rollback", s.rollbackDeployment)
 
 	mux.HandleFunc("GET /api/apps/{id}/env", s.listEnv)

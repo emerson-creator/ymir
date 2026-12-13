@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -20,6 +21,7 @@ import (
 	"github.com/emerson-creator/ymir/internal/container"
 	"github.com/emerson-creator/ymir/internal/deploy"
 	"github.com/emerson-creator/ymir/internal/envvars"
+	"github.com/emerson-creator/ymir/internal/logstream"
 	"github.com/emerson-creator/ymir/internal/proxy"
 	"github.com/emerson-creator/ymir/internal/secrets"
 	"github.com/emerson-creator/ymir/internal/store"
@@ -111,12 +113,14 @@ func run(logger *slog.Logger) error {
 
 	// Deployment workers.
 	logDir := filepath.Join(cfg.DataDir, "logs")
+	hub := logstream.NewHub()
 	deps := deploy.Deps{
 		Store:   st,
 		Builder: &build.Builder{},
 		Runtime: container.DockerCLI{},
 		Router:  px,
 		Env:     env,
+		Hub:     hub,
 		LogDir:  logDir,
 		Logger:  logger,
 	}
@@ -133,8 +137,12 @@ func run(logger *slog.Logger) error {
 	servers := map[string]*http.Server{
 		"api": {
 			Addr:              cfg.HTTPAddr,
-			Handler:           api.New(st, env, logDir, logger).Routes(),
+			Handler:           api.New(st, env, hub, logDir, logger).Routes(),
 			ReadHeaderTimeout: 5 * time.Second,
+
+			// Requests inherit ctx, so long-lived streams (SSE) end when Ymir
+			// shuts down instead of blocking Shutdown until its timeout.
+			BaseContext: func(net.Listener) context.Context { return ctx },
 		},
 		"proxy": {
 			Addr:              cfg.ProxyAddr,
