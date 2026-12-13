@@ -14,6 +14,7 @@ import (
 
 	"github.com/emerson-creator/ymir/internal/build"
 	"github.com/emerson-creator/ymir/internal/container"
+	"github.com/emerson-creator/ymir/internal/logstream"
 	"github.com/emerson-creator/ymir/internal/store"
 	"github.com/emerson-creator/ymir/internal/store/db"
 )
@@ -34,6 +35,7 @@ type Deps struct {
 	Runtime container.Runtime
 	Router  Router
 	Env     EnvSource
+	Hub     *logstream.Hub
 	LogDir  string
 	Logger  *slog.Logger
 }
@@ -51,10 +53,12 @@ type Worker struct {
 	runtime      container.Runtime
 	env          EnvSource
 	router       Router
+	hub          *logstream.Hub
 	logDir       string
 	logger       *slog.Logger
 	pollInterval time.Duration
 }
+
 func NewWorker(id int, d Deps) *Worker {
 	return &Worker{
 		store:        d.Store,
@@ -62,6 +66,7 @@ func NewWorker(id int, d Deps) *Worker {
 		runtime:      d.Runtime,
 		router:       d.Router,
 		env:          d.Env,
+		hub:          d.Hub,
 		logDir:       d.LogDir,
 		logger:       d.Logger.With("worker", id),
 		pollInterval: 2 * time.Second,
@@ -112,6 +117,12 @@ func (w *Worker) processNext(ctx context.Context) (bool, error) {
 
 	log := w.logger.With("deployment_id", d.ID, "app_id", d.AppID)
 	log.Info("deployment claimed")
+
+	// Finish runs after execute has closed the log file, so readers that
+	// see Finish know the log is complete.
+	w.hub.Start(d.ID)
+	defer w.hub.Finish(d.ID)
+
 	return true, w.execute(ctx, log, d)
 }
 
@@ -124,11 +135,14 @@ func (w *Worker) execute(ctx context.Context, log *slog.Logger, d db.Deployment)
 	// The claim already moved it: "building", or "deploying" for rollbacks.
 	current := Status(d.Status)
 
-	logs, err := openLog(w.logDir, d.ID)
+	file, err := openLog(w.logDir, d.ID)
 	if err != nil {
 		return w.fail(ctx, log, d, current, fmt.Errorf("open log file: %w", err))
 	}
-	defer logs.Close()
+	defer file.Close()
+
+	// Every write to logs also wakes up the clients following it live.
+	logs := logstream.NewWriter(file, w.hub, d.ID)
 
 	// failAt records the error both in the user-facing log and in the database.
 	failAt := func(stage Status, err error) error {
@@ -244,6 +258,7 @@ func shortSHA(sha string) string {
 	}
 	return sha
 }
+
 // start runs the container and waits until it answers HTTP requests.
 // If anything fails, the new container is removed.
 func (w *Worker) start(ctx context.Context, app db.App, d db.Deployment, image string, logs io.Writer) (container.Container, error) {
