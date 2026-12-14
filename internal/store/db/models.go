@@ -38,6 +38,7 @@ type Deployment struct {
 	StartedAt   *time.Time `json:"started_at"`
 	FinishedAt  *time.Time `json:"finished_at"`
 	HostPort    *int32     `json:"host_port"`
+	Address     *string    `json:"address"`
 }
 
 type Domain struct {

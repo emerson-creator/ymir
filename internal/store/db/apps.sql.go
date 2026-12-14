@@ -52,6 +52,16 @@ func (q *Queries) CreateApp(ctx context.Context, arg CreateAppParams) (App, erro
 	return i, err
 }
 
+const deleteApp = `-- name: DeleteApp :exec
+DELETE FROM apps WHERE id = $1
+`
+
+// Deployments and env vars go too (ON DELETE CASCADE).
+func (q *Queries) DeleteApp(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deleteApp, id)
+	return err
+}
+
 const getApp = `-- name: GetApp :one
 SELECT id, name, kind, repo_url, branch, dockerfile_path, build_command, start_command, port, created_at, updated_at FROM apps WHERE id = $1
 `

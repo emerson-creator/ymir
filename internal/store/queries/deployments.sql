@@ -44,7 +44,7 @@ WHERE id = @id;
 
 -- name: SetDeploymentContainer :exec
 UPDATE deployments
-SET container_id = @container_id, host_port = @host_port
+SET container_id = @container_id, host_port = @host_port, address = @address
 WHERE id = @id;
 
 -- name: FailStuckDeployments :execrows
@@ -62,11 +62,11 @@ ORDER BY created_at DESC
 LIMIT 50;
 
 -- name: ListLiveRoutes :many
--- What the reverse proxy needs: which app is live on which host port.
-SELECT a.name AS app_name, d.host_port
+-- What the reverse proxy needs: which app is live at which address.
+SELECT a.name AS app_name, d.address
 FROM deployments d
 JOIN apps a ON a.id = d.app_id
-WHERE d.status = 'live' AND d.host_port IS NOT NULL;
+WHERE d.status = 'live' AND d.address IS NOT NULL;
 
 -- name: ListLiveContainers :many
 -- Live containers with the app port they listen on, for reconciling host
@@ -78,7 +78,7 @@ WHERE d.status = 'live' AND d.container_id IS NOT NULL AND a.port IS NOT NULL;
 
 -- name: UpdateDeploymentHostPort :exec
 UPDATE deployments
-SET host_port = @host_port
+SET host_port = @host_port, address = @address
 WHERE id = @id;
 
 -- name: GetDeployment :one
@@ -97,3 +97,27 @@ SET status = 'canceled',
     error = 'canceled: a newer deployment was requested',
     finished_at = now()
 WHERE app_id = @app_id AND status = 'queued';
+
+-- name: ListLatestDeployments :many
+-- The most recent deployment of every app, for the apps overview.
+SELECT DISTINCT ON (app_id) *
+FROM deployments
+ORDER BY app_id, created_at DESC;
+
+-- name: GetLatestDeployment :one
+SELECT * FROM deployments
+WHERE app_id = @app_id
+ORDER BY created_at DESC
+LIMIT 1;
+
+-- name: GetLiveDeployment :one
+SELECT * FROM deployments
+WHERE app_id = @app_id AND status = 'live';
+
+-- name: CountRunningDeployments :one
+-- Deployments a worker is executing right now.
+SELECT count(*) FROM deployments
+WHERE app_id = @app_id AND status IN ('building', 'deploying');
+
+-- name: ListAllDeploymentsByApp :many
+SELECT * FROM deployments WHERE app_id = @app_id;

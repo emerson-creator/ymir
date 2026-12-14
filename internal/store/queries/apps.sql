@@ -12,3 +12,7 @@ SELECT * FROM apps ORDER BY created_at DESC;
 -- name: LockApp :one
 -- Serializes operations on one app (e.g. promoting a deployment to live).
 SELECT id FROM apps WHERE id = @id FOR UPDATE;
+
+-- name: DeleteApp :exec
+-- Deployments and env vars go too (ON DELETE CASCADE).
+DELETE FROM apps WHERE id = @id;
