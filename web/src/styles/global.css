@@ -1,0 +1,217 @@
+/* ------------------------------------------------------------------
+   Design tokens
+   ------------------------------------------------------------------ */
+:root {
+  /* Surfaces: neutral graphite, a touch cool. */
+  --bg: #18191c;
+  --bg-sunken: #121316; /* sidebar, log */
+  --bg-raised: #222327; /* sheets, floating buttons */
+  --fill: rgba(255, 255, 255, 0.035); /* grouped lists */
+  --fill-hover: rgba(255, 255, 255, 0.06);
+  --separator: rgba(255, 255, 255, 0.07);
+  --border: rgba(255, 255, 255, 0.1);
+
+  /* Text */
+  --text: #e6e7ea;
+  --text-2: rgba(230, 231, 234, 0.62);
+  --text-3: rgba(230, 231, 234, 0.4);
+
+  /* Controls */
+  --control: rgba(255, 255, 255, 0.08);
+  --control-hover: rgba(255, 255, 255, 0.13);
+  --primary: #e6e7ea;
+  --primary-hover: #ffffff;
+  --primary-ink: #121316;
+
+  /* The light of the Paths. The only colour in the interface: it marks
+     what is live, and where keyboard focus is. Nothing else uses it. */
+  --light: #93d4e6;
+  --light-soft: rgba(147, 212, 230, 0.14);
+  --light-line: rgba(147, 212, 230, 0.4);
+
+  /* Status */
+  --building: #e2b45c;
+  --failed: #ec6f69;
+  --idle: rgba(230, 231, 234, 0.32);
+
+  /* Type */
+  --font-ui: -apple-system, BlinkMacSystemFont, "Inter Variable", system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "JetBrains Mono Variable", monospace;
+
+  /* Scale (macOS sizes: body 13, secondary 12, headline 15) */
+  --text-xs: 11px;
+  --text-sm: 12px;
+  --text-md: 13px;
+  --text-lg: 15px;
+
+  /* Shape */
+  --radius-window: 12px;
+  --radius-group: 10px;
+  --radius-control: 7px;
+
+  --ease: cubic-bezier(0.32, 0.72, 0, 1); /* macOS-like deceleration */
+
+  /* Glass: every surface is translucent over the Paths (see Backdrop). */
+  --glass-blur: blur(28px) saturate(1.6);
+  --glass-blur-thin: blur(10px) saturate(1.4); /* sidebar: the branches show through */
+  --glass-sidebar: rgba(13, 14, 17, 0.58);
+  --glass: rgba(23, 24, 28, 0.7);
+  --glass-bar: rgba(23, 24, 28, 0.62);
+  --glass-raised: rgba(34, 35, 40, 0.74);
+  --glass-deep: rgba(14, 15, 18, 0.94); /* log: text first */
+  --edge: inset 0 1px 0 rgba(255, 255, 255, 0.06); /* lit top edge */
+}
+
+/* Solid surfaces when the user asks for less transparency, or the browser
+   can't blur. */
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --glass-sidebar: #121316;
+    --glass: #18191c;
+    --glass-bar: #18191c;
+    --glass-raised: #222327;
+    --glass-deep: #121316;
+  }
+}
+
+@supports not (backdrop-filter: blur(1px)) {
+  :root {
+    --glass-sidebar: #121316;
+    --glass: #18191c;
+    --glass-bar: #18191c;
+    --glass-raised: #222327;
+    --glass-deep: #121316;
+  }
+}
+
+/* ------------------------------------------------------------------
+   Base
+   ------------------------------------------------------------------ */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: #0b0c0f;
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: var(--text-md);
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+button,
+input {
+  font: inherit;
+  color: inherit;
+}
+
+* {
+  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+}
+
+:focus-visible {
+  outline: 2px solid var(--light);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+::selection {
+  background: var(--light-soft);
+}
+
+/* ------------------------------------------------------------------
+   Buttons (small, like macOS push buttons)
+   ------------------------------------------------------------------ */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--radius-control);
+  font-size: var(--text-md);
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color 120ms,
+    opacity 120ms;
+}
+
+.btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.btn-primary {
+  background: var(--primary);
+  color: var(--primary-ink);
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: var(--primary-hover);
+}
+
+.btn-secondary {
+  background: var(--control);
+  color: var(--text);
+}
+
+.btn-secondary:hover:not(:disabled) {
+  background: var(--control-hover);
+}
+
+/* ------------------------------------------------------------------
+   Text helpers
+   ------------------------------------------------------------------ */
+.secondary {
+  color: var(--text-2);
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

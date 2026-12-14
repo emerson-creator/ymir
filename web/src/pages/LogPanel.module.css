@@ -1,0 +1,177 @@
+/* Inspector: slides in from the right edge, below the toolbar. */
+.panel {
+  position: absolute;
+  top: 52px;
+  right: 0;
+  bottom: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  width: min(640px, 100%);
+  background: var(--glass-deep);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  border-left: 1px solid var(--separator);
+  box-shadow: -24px 0 60px rgba(0, 0, 0, 0.45);
+  animation: slide 280ms var(--ease);
+}
+
+@keyframes slide {
+  from {
+    transform: translateX(32px);
+    opacity: 0;
+  }
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex: none;
+  height: 48px;
+  padding: 0 12px 0 18px;
+  border-bottom: 1px solid var(--separator);
+}
+
+.title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-weight: 600;
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.close {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.close:hover {
+  background: var(--fill-hover);
+  color: var(--text);
+}
+
+.terminal {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 12px 0 24px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.6;
+  /* Show the log exactly as written: no "==>" turned into an arrow. */
+  font-variant-ligatures: none;
+}
+
+.waiting {
+  padding: 4px 18px;
+  color: var(--text-3);
+}
+
+.line {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr);
+  padding-right: 18px;
+}
+
+.line:hover {
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.number {
+  padding-right: 14px;
+  text-align: right;
+  color: rgba(230, 231, 234, 0.22);
+  user-select: none;
+}
+
+.text {
+  color: rgba(230, 231, 234, 0.82);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.line[data-kind="step"] .text {
+  color: var(--text);
+  font-weight: 600;
+}
+.line[data-kind="failed"] .text {
+  color: var(--failed);
+  font-weight: 600;
+}
+.line[data-kind="live"] .text {
+  color: var(--light);
+  font-weight: 600;
+}
+
+.jump {
+  position: absolute;
+  bottom: 48px;
+  left: 50%;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--glass-raised);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  color: var(--text);
+  font-size: var(--text-sm);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+  transform: translateX(-50%);
+  cursor: pointer;
+}
+
+.footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  height: 32px;
+  padding: 0 18px;
+  border-top: 1px solid var(--separator);
+  font-size: var(--text-sm);
+  color: var(--text-2);
+}
+
+.dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--idle);
+}
+
+.footer[data-phase="streaming"] .dot {
+  background: var(--light);
+  animation: pulse 1.4s ease-in-out infinite;
+}
+.footer[data-phase="reconnecting"] .dot {
+  background: var(--building);
+}
+
+.count {
+  margin-left: auto;
+  color: var(--text-3);
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.35;
+  }
+}

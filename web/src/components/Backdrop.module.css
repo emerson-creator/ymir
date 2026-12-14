@@ -1,0 +1,47 @@
+.backdrop {
+  /* Under the root of the sidebar's tree (see PathsTree). */
+  --root-x: 167px;
+
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.halo,
+.core {
+  position: absolute;
+  bottom: 0;
+  left: var(--root-x);
+  border-radius: 50%;
+  transform: translate(-50%, 50%);
+  transition: opacity 900ms;
+}
+
+/* Wide and faint: reaches into the content area. */
+.halo {
+  width: 170vh;
+  height: 150vh;
+  background: radial-gradient(closest-side, rgba(147, 212, 230, 0.16), rgba(147, 212, 230, 0.05) 50%, transparent);
+  opacity: 0.35;
+}
+
+/* Small and bright: where the trunk meets the light. */
+.core {
+  width: 60vh;
+  height: 50vh;
+  background: radial-gradient(closest-side, rgba(147, 212, 230, 0.4), transparent);
+  opacity: 0.25;
+}
+
+.backdrop[data-lit] .halo,
+.backdrop[data-lit] .core {
+  opacity: 1;
+}
+
+@media (max-width: 760px) {
+  .backdrop {
+    --root-x: 50%;
+  }
+}

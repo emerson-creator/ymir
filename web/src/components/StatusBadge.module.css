@@ -1,0 +1,52 @@
+.dot {
+  --c: var(--idle);
+  display: inline-block;
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--c);
+}
+
+.dot[data-status="live"] {
+  --c: var(--light);
+}
+.dot[data-status="building"],
+.dot[data-status="deploying"],
+.dot[data-status="queued"] {
+  --c: var(--building);
+}
+.dot[data-status="failed"] {
+  --c: var(--failed);
+}
+
+.dot[data-active] {
+  animation: pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-sm);
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.badge[data-status="live"] {
+  color: var(--light);
+}
+.badge[data-status="failed"] {
+  color: var(--failed);
+}
+.badge[data-status="building"],
+.badge[data-status="deploying"],
+.badge[data-status="queued"] {
+  color: var(--building);
+}

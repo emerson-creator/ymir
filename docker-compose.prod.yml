@@ -1,0 +1,45 @@
+# Ymir on the VPS. Run from the repository root:
+#   docker compose -f docker-compose.prod.yml up -d --build
+services:
+  ymir:
+    build: .
+    image: ymir:latest
+    container_name: ymir
+    restart: unless-stopped
+    env_file: .env.prod # YMIR_DATABASE_URL and YMIR_SECRET_KEY
+    environment:
+      YMIR_HTTP_ADDR: ":8080"
+      YMIR_PROXY_ADDR: ":8000"
+      YMIR_APPS_DOMAIN: ymir.emersonic.dev
+      YMIR_APPS_HTTPS: "true" # Nginx terminates TLS in front of Ymir
+      YMIR_DOCKER_NETWORK: ymir-apps # apps run here, isolated from your other services
+      YMIR_WORKERS: "1" # one build at a time on a small VPS
+      # Neon sleeps after 5 minutes without queries. New deployments wake the
+      # workers directly, so polling is only a safety net and can be rare.
+      YMIR_POLL_INTERVAL: 30m
+      YMIR_ROUTES_REFRESH: 1h
+      # Per-app limits. The dashboard is public, so keep them tight: a single
+      # app can't take the CPU or RAM that MediaFlow and Prism need.
+      YMIR_APP_MEMORY: 256m
+      YMIR_APP_CPUS: "0.5"
+      YMIR_APP_PIDS: "256"
+    volumes:
+      # Lets Ymir build images and run containers on this host. This is
+      # root-level access to the server: keep the dashboard private.
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ymir-data:/data # deployment logs
+    ports:
+      # Dashboard and API: loopback only, reach it through an SSH tunnel.
+      - "127.0.0.1:8080:8080"
+    networks:
+      - edge # Nginx reaches the app proxy at ymir:8000
+      - apps # Ymir reaches the app containers by name
+
+networks:
+  edge:
+    external: true
+  apps:
+    name: ymir-apps
+
+volumes:
+  ymir-data:

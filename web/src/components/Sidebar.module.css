@@ -1,0 +1,98 @@
+.sidebar {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0 10px 12px;
+  background: var(--glass-sidebar);
+  backdrop-filter: var(--glass-blur-thin);
+  -webkit-backdrop-filter: var(--glass-blur-thin);
+  border-right: 1px solid var(--separator);
+}
+
+/* Everything sits above the tree drawn in the background. */
+.sidebar > :not(svg) {
+  position: relative;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 52px;
+  padding: 0 10px;
+}
+
+.wordmark {
+  font-size: var(--text-lg);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.nav {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.section {
+  margin: 16px 10px 4px;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--text-3);
+}
+
+.item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 6px;
+  color: var(--text-2);
+}
+
+.item:hover {
+  background: var(--fill-hover);
+  color: var(--text);
+}
+
+.item:global(.active) {
+  background: var(--control);
+  color: var(--text);
+}
+
+.itemLabel {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 10px 0;
+  font-size: var(--text-sm);
+  color: var(--text-3);
+}
+
+.footerDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--failed);
+}
+
+.footer[data-connected] .footerDot {
+  background: var(--text-3);
+}
+
+@media (max-width: 760px) {
+  .sidebar {
+    display: none;
+  }
+}

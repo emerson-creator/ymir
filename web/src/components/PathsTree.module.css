@@ -1,0 +1,21 @@
+.tree {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  width: 100%;
+  height: 340px;
+  color: var(--text);
+  opacity: 0.08;
+  pointer-events: none;
+  /* Fades out upwards, so it never sits behind the app list at full strength. */
+  mask-image: linear-gradient(to top, #000 45%, transparent);
+  transition:
+    color 600ms,
+    opacity 600ms;
+}
+
+.tree[data-lit] {
+  color: var(--light);
+  opacity: 0.3;
+}

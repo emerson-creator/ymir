@@ -25,6 +25,7 @@ import (
 	"github.com/emerson-creator/ymir/internal/proxy"
 	"github.com/emerson-creator/ymir/internal/secrets"
 	"github.com/emerson-creator/ymir/internal/store"
+	"github.com/emerson-creator/ymir/web"
 )
 
 func main() {
@@ -81,9 +82,16 @@ func run(logger *slog.Logger) error {
 	// Reverse proxy: sync container ports with Docker, then load routes
 	// before accepting traffic.
 	px := proxy.New(st, cfg.AppsDomain, cfg.ProxyAddr, logger)
+	if cfg.AppsHTTPS {
+		px.BehindTLS()
+	}
 	refreshRoutes := func(ctx context.Context) error {
-		if _, err := deploy.ReconcileHostPorts(ctx, st, rt, logger); err != nil {
-			logger.Warn("reconcile host ports failed", "err", err)
+		// Published host ports change when Docker restarts a container.
+		// On a Docker network the proxy uses container names, which don't.
+		if cfg.DockerNetwork == "" {
+			if _, err := deploy.ReconcileHostPorts(ctx, st, rt, logger); err != nil {
+				logger.Warn("reconcile host ports failed", "err", err)
+			}
 		}
 		return px.Reload(ctx)
 	}
@@ -97,7 +105,7 @@ func run(logger *slog.Logger) error {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		ticker := time.NewTicker(30 * time.Second)
+		ticker := time.NewTicker(cfg.RoutesRefresh)
 		defer ticker.Stop()
 		for {
 			select {
@@ -114,6 +122,7 @@ func run(logger *slog.Logger) error {
 	// Deployment workers.
 	logDir := filepath.Join(cfg.DataDir, "logs")
 	hub := logstream.NewHub()
+	wakeup := deploy.NewWakeup()
 	deps := deploy.Deps{
 		Store:   st,
 		Builder: &build.Builder{},
@@ -123,6 +132,15 @@ func run(logger *slog.Logger) error {
 		Hub:     hub,
 		LogDir:  logDir,
 		Logger:  logger,
+
+		Wakeup:       wakeup,
+		PollInterval: cfg.PollInterval,
+		Network:      cfg.DockerNetwork,
+		Limits: container.Limits{
+			Memory: cfg.AppMemory,
+			CPUs:   cfg.AppCPUs,
+			Pids:   cfg.AppPids,
+		},
 	}
 	for i := 1; i <= cfg.Workers; i++ {
 		w := deploy.NewWorker(i, deps)
@@ -136,8 +154,18 @@ func run(logger *slog.Logger) error {
 	// Two HTTP servers: the API/dashboard and the proxy for user apps.
 	servers := map[string]*http.Server{
 		"api": {
-			Addr:              cfg.HTTPAddr,
-			Handler:           api.New(st, env, hub, logDir, logger).Routes(),
+			Addr: cfg.HTTPAddr,
+			Handler: api.New(api.Deps{
+				Store:  st,
+				Env:    env,
+				Hub:    hub,
+				LogDir: logDir,
+				Logger: logger,
+				AppURL: px.URL,
+				UI:     web.Assets(),
+				Wake:   wakeup.Notify,
+				Apps:   deploy.NewManager(deps),
+			}).Routes(),
 			ReadHeaderTimeout: 5 * time.Second,
 
 			// Requests inherit ctx, so long-lived streams (SSE) end when Ymir

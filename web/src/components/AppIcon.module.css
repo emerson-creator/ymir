@@ -1,0 +1,11 @@
+/* A flat rounded tile with the app's initial. */
+.icon {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  border-radius: 24%;
+  background: hsl(var(--h) 14% 22%);
+  color: hsl(var(--h) 40% 80%);
+  font-weight: 600;
+  line-height: 1;
+}
