@@ -23,6 +23,7 @@ func (s *Server) createDeployment(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
+	s.wakeWorkers()
 	// 202: accepted for processing, not done yet.
 	writeJSON(w, http.StatusAccepted, d)
 }
@@ -87,7 +88,7 @@ func (s *Server) rollbackDeployment(w http.ResponseWriter, r *http.Request) {
 	case target.Status == "live":
 		writeError(w, http.StatusConflict, "this deployment is already live")
 		return
-	case target.Status != "superseded" || target.ImageRef == nil:
+	case (target.Status != "superseded" && target.Status != "stopped") || target.ImageRef == nil:
 		writeError(w, http.StatusConflict, "only deployments that were previously live can be rolled back to")
 		return
 	}
@@ -98,5 +99,12 @@ func (s *Server) rollbackDeployment(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
+	s.wakeWorkers()
 	writeJSON(w, http.StatusAccepted, d)
+}
+
+func (s *Server) wakeWorkers() {
+	if s.wake != nil {
+		s.wake()
+	}
 }
