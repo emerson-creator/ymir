@@ -18,6 +18,9 @@ func TestTransitions(t *testing.T) {
 		{"rollback skips build", StatusQueued, StatusDeploying, true},
 		{"build fails", StatusBuilding, StatusFailed, true},
 		{"newer deploy replaces live", StatusLive, StatusSuperseded, true},
+		{"user stops a live app", StatusLive, StatusStopped, true},
+		{"only a live app can stop", StatusBuilding, StatusStopped, false},
+		{"stopped is terminal", StatusStopped, StatusLive, false},
 		{"cannot skip to live", StatusQueued, StatusLive, false},
 		{"cannot cancel while deploying", StatusDeploying, StatusCanceled, false},
 		{"failed is terminal", StatusFailed, StatusQueued, false},
@@ -50,7 +53,7 @@ func TestTransitions(t *testing.T) {
 func TestTerminal(t *testing.T) {
 	terminal := map[Status]bool{
 		StatusQueued: false, StatusBuilding: false, StatusDeploying: false, StatusLive: false,
-		StatusFailed: true, StatusSuperseded: true, StatusCanceled: true,
+		StatusFailed: true, StatusSuperseded: true, StatusCanceled: true, StatusStopped: true,
 	}
 	for s, want := range terminal {
 		if got := s.Terminal(); got != want {

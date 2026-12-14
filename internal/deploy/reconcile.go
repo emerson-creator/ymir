@@ -37,7 +37,9 @@ func ReconcileHostPorts(ctx context.Context, st *store.Store, rt container.Runti
 		}
 
 		hp := int32(port)
-		if err := st.UpdateDeploymentHostPort(ctx, db.UpdateDeploymentHostPortParams{ID: r.ID, HostPort: &hp}); err != nil {
+		addr := fmt.Sprintf("127.0.0.1:%d", port)
+		err = st.UpdateDeploymentHostPort(ctx, db.UpdateDeploymentHostPortParams{ID: r.ID, HostPort: &hp, Address: &addr})
+		if err != nil {
 			return changed, fmt.Errorf("update host port: %w", err)
 		}
 		log.Info("container host port changed", "old", derefPort(r.HostPort), "new", port)

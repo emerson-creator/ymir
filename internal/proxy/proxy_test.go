@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/emerson-creator/ymir/internal/store/db"
@@ -20,8 +20,8 @@ func (f *fakeSource) ListLiveRoutes(context.Context) ([]db.ListLiveRoutesRow, er
 	return f.rows, nil
 }
 
-// backend starts a test server that replies with body and returns its port.
-func backend(t *testing.T, body string) *int32 {
+// backend starts a test server that replies with body and returns its address.
+func backend(t *testing.T, body string) *string {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, body+" host="+r.Host)
@@ -29,9 +29,7 @@ func backend(t *testing.T, body string) *int32 {
 	t.Cleanup(srv.Close)
 
 	u, _ := url.Parse(srv.URL)
-	port, _ := strconv.Atoi(u.Port())
-	p := int32(port)
-	return &p
+	return &u.Host
 }
 
 func get(t *testing.T, h http.Handler, host string) (int, string) {
@@ -45,7 +43,7 @@ func get(t *testing.T, h http.Handler, host string) (int, string) {
 
 func TestProxyRoutesByHost(t *testing.T) {
 	src := &fakeSource{rows: []db.ListLiveRoutesRow{
-		{AppName: "hello", HostPort: backend(t, "v1")},
+		{AppName: "hello", Address: backend(t, "v1")},
 	}}
 	p := New(src, "ymir.localhost", ":8000", slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err := p.Reload(context.Background()); err != nil {
@@ -64,13 +62,13 @@ func TestProxyRoutesByHost(t *testing.T) {
 
 func TestProxySwitchesOnReload(t *testing.T) {
 	src := &fakeSource{rows: []db.ListLiveRoutesRow{
-		{AppName: "hello", HostPort: backend(t, "v1")},
+		{AppName: "hello", Address: backend(t, "v1")},
 	}}
 	p := New(src, "ymir.localhost", ":8000", slog.New(slog.NewTextHandler(io.Discard, nil)))
 	_ = p.Reload(context.Background())
 
 	// A new deployment goes live on another port.
-	src.rows = []db.ListLiveRoutesRow{{AppName: "hello", HostPort: backend(t, "v2")}}
+	src.rows = []db.ListLiveRoutesRow{{AppName: "hello", Address: backend(t, "v2")}}
 	_ = p.Reload(context.Background())
 
 	if _, body := get(t, p, "hello.ymir.localhost"); body != "v2 host=hello.ymir.localhost" {
@@ -84,5 +82,36 @@ func TestPortSuffix(t *testing.T) {
 		if got := portSuffix(in); got != want {
 			t.Errorf("portSuffix(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestProxyBehindTLS(t *testing.T) {
+	var gotProto, gotFor string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotProto = r.Header.Get("X-Forwarded-Proto")
+		gotFor = r.Header.Get("X-Forwarded-For")
+	}))
+	defer srv.Close()
+	u, _ := url.Parse(srv.URL)
+
+	src := &fakeSource{rows: []db.ListLiveRoutesRow{{AppName: "hello", Address: &u.Host}}}
+	p := New(src, "ymir.example.com", ":8000", slog.New(slog.NewTextHandler(io.Discard, nil)))
+	p.BehindTLS()
+	_ = p.Reload(context.Background())
+
+	if got := p.URL("hello"); got != "https://hello.ymir.example.com" {
+		t.Errorf("URL = %q", got)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Host = "hello.ymir.example.com"
+	req.Header.Set("X-Forwarded-For", "203.0.113.7") // set by Nginx
+	p.ServeHTTP(httptest.NewRecorder(), req)
+
+	if gotProto != "https" {
+		t.Errorf("X-Forwarded-Proto = %q, want https", gotProto)
+	}
+	if !strings.HasPrefix(gotFor, "203.0.113.7") {
+		t.Errorf("X-Forwarded-For = %q, want the visitor's IP first", gotFor)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -38,6 +39,11 @@ type Deps struct {
 	Hub     *logstream.Hub
 	LogDir  string
 	Logger  *slog.Logger
+
+	Wakeup       Wakeup        // the API signals new deployments here
+	PollInterval time.Duration // safety net when no signal arrives
+	Network      string        // Docker network for app containers ("" = publish ports)
+	Limits       container.Limits
 }
 
 // EnvSource provides the decrypted environment variables of an app.
@@ -54,6 +60,9 @@ type Worker struct {
 	env          EnvSource
 	router       Router
 	hub          *logstream.Hub
+	wakeup       Wakeup
+	network      string
+	limits       container.Limits
 	logDir       string
 	logger       *slog.Logger
 	pollInterval time.Duration
@@ -67,9 +76,12 @@ func NewWorker(id int, d Deps) *Worker {
 		router:       d.Router,
 		env:          d.Env,
 		hub:          d.Hub,
+		wakeup:       d.Wakeup,
+		network:      d.Network,
+		limits:       d.Limits,
 		logDir:       d.LogDir,
 		logger:       d.Logger.With("worker", id),
-		pollInterval: 2 * time.Second,
+		pollInterval: d.PollInterval,
 	}
 }
 
@@ -87,6 +99,7 @@ func (w *Worker) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+		case <-w.wakeup:
 		}
 	}
 }
@@ -199,7 +212,7 @@ func (w *Worker) execute(ctx context.Context, log *slog.Logger, d db.Deployment)
 		return nil
 	}
 	step(logs, "Deployment is live at %s", w.router.URL(app.Name))
-	log.Info("deployment is live", "host_port", c.HostPort)
+	log.Info("deployment is live", "address", c.Address)
 
 	// Traffic now goes to the new version; retire the old one(s).
 	for _, old := range superseded {
@@ -275,11 +288,16 @@ func (w *Worker) start(ctx context.Context, app db.App, d db.Deployment, image s
 
 	// Only the count is logged: values may be secrets.
 	step(logs, "Starting container from %s with %d environment variable(s)", image, len(env))
+	if w.limits != (container.Limits{}) {
+		step(logs, "Limits: %s", describeLimits(w.limits))
+	}
 	c, err := w.runtime.Run(ctx, container.Spec{
-		Name:  fmt.Sprintf("ymir-%s-%s", app.Name, d.ID.String()[:8]),
-		Image: image,
-		Port:  port,
-		Env:   env,
+		Name:    fmt.Sprintf("ymir-%s-%s", app.Name, d.ID.String()[:8]),
+		Image:   image,
+		Port:    port,
+		Env:     env,
+		Network: w.network,
+		Limits:  w.limits,
 		Labels: map[string]string{
 			"ymir.app":        app.Name,
 			"ymir.deployment": d.ID.String(),
@@ -289,11 +307,16 @@ func (w *Worker) start(ctx context.Context, app db.App, d db.Deployment, image s
 		return container.Container{}, fmt.Errorf("start container: %w", err)
 	}
 
-	hostPort := int32(c.HostPort)
+	var hostPort *int32
+	if c.HostPort != 0 {
+		hp := int32(c.HostPort)
+		hostPort = &hp
+	}
 	err = w.store.SetDeploymentContainer(ctx, db.SetDeploymentContainerParams{
 		ID:          d.ID,
 		ContainerID: &c.ID,
-		HostPort:    &hostPort,
+		HostPort:    hostPort,
+		Address:     &c.Address,
 	})
 	if err != nil {
 		w.removeContainer(ctx, w.logger, c.ID)
@@ -301,7 +324,7 @@ func (w *Worker) start(ctx context.Context, app db.App, d db.Deployment, image s
 	}
 
 	step(logs, "Waiting for the app to answer on port %d (timeout %s)", port, healthTimeout)
-	url := fmt.Sprintf("http://127.0.0.1:%d/", c.HostPort)
+	url := "http://" + c.Address + "/"
 	if err := waitHealthy(ctx, url, healthTimeout); err != nil {
 		// Show the user why their app didn't come up.
 		step(logs, "Last container output:")
@@ -361,4 +384,19 @@ func (w *Worker) fail(ctx context.Context, log *slog.Logger, d db.Deployment, fr
 		return fmt.Errorf("record failure: %w", err)
 	}
 	return nil
+}
+
+// describeLimits turns limits into "256m memory, 0.5 CPU, 256 processes".
+func describeLimits(l container.Limits) string {
+	var parts []string
+	if l.Memory != "" {
+		parts = append(parts, l.Memory+" memory")
+	}
+	if l.CPUs != "" {
+		parts = append(parts, l.CPUs+" CPU")
+	}
+	if l.Pids > 0 {
+		parts = append(parts, strconv.Itoa(l.Pids)+" processes")
+	}
+	return strings.Join(parts, ", ")
 }

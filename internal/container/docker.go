@@ -5,9 +5,11 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -19,39 +21,77 @@ type DockerCLI struct{}
 var _ Runtime = DockerCLI{}
 
 func (d DockerCLI) Run(ctx context.Context, spec Spec) (Container, error) {
-	args := []string{
-		"run", "--detach",
-		"--name", spec.Name,
-		"--restart", "unless-stopped",
-		// Empty host port = Docker picks a free one. Bound to loopback only:
-		// apps are reached through Ymir, never directly from outside.
-		"--publish", fmt.Sprintf("127.0.0.1::%d", spec.Port),
-	}
+	var envFile string
 	if len(spec.Env) > 0 {
-		envFile, err := writeEnvFile(spec.Env)
+		f, err := writeEnvFile(spec.Env)
 		if err != nil {
 			return Container{}, err
 		}
-		defer os.Remove(envFile)
-		args = append(args, "--env-file", envFile)
+		defer os.Remove(f)
+		envFile = f
 	}
-	for k, v := range spec.Labels {
-		args = append(args, "--label", k+"="+v)
-	}
-	args = append(args, spec.Image)
 
-	out, err := docker(ctx, args...)
+	out, err := docker(ctx, runArgs(spec, envFile)...)
 	if err != nil {
 		return Container{}, err
 	}
 	id := strings.TrimSpace(out)
+
+	if spec.Network != "" {
+		// Docker's embedded DNS resolves the container name on the network,
+		// and the name never changes, even when Docker restarts the container.
+		return Container{ID: id, Address: fmt.Sprintf("%s:%d", spec.Name, spec.Port)}, nil
+	}
 
 	hostPort, err := d.HostPort(ctx, id, spec.Port)
 	if err != nil {
 		_ = d.Remove(context.WithoutCancel(ctx), id)
 		return Container{}, err
 	}
-	return Container{ID: id, HostPort: hostPort}, nil
+	return Container{ID: id, HostPort: hostPort, Address: fmt.Sprintf("127.0.0.1:%d", hostPort)}, nil
+}
+
+// runArgs builds the `docker run` arguments for spec. It is a pure function,
+// separate from Run, so it can be tested without Docker.
+func runArgs(spec Spec, envFile string) []string {
+	args := []string{
+		"run", "--detach",
+		"--name", spec.Name,
+		"--restart", "unless-stopped",
+	}
+	if spec.Network != "" {
+		// Same network as Ymir: reachable by name, nothing published on the host.
+		args = append(args, "--network", spec.Network)
+	} else {
+		// Empty host port = Docker picks a free one. Bound to loopback only:
+		// apps are reached through Ymir, never directly from outside.
+		args = append(args, "--publish", fmt.Sprintf("127.0.0.1::%d", spec.Port))
+	}
+	args = append(args, limitArgs(spec.Limits)...)
+	if envFile != "" {
+		args = append(args, "--env-file", envFile)
+	}
+	// Sorted so the command is the same every time (and easy to test).
+	for _, k := range slices.Sorted(maps.Keys(spec.Labels)) {
+		args = append(args, "--label", k+"="+spec.Labels[k])
+	}
+	return append(args, spec.Image)
+}
+
+func limitArgs(l Limits) []string {
+	var args []string
+	if l.Memory != "" {
+		// Swap gets the same value: the app can't dodge the limit by swapping,
+		// it is stopped (and restarted) when it goes over.
+		args = append(args, "--memory", l.Memory, "--memory-swap", l.Memory)
+	}
+	if l.CPUs != "" {
+		args = append(args, "--cpus", l.CPUs)
+	}
+	if l.Pids > 0 {
+		args = append(args, "--pids-limit", strconv.Itoa(l.Pids))
+	}
+	return args
 }
 
 // HostPort asks Docker which host port was mapped to the container port.
@@ -86,6 +126,11 @@ func (DockerCLI) ImageExists(ctx context.Context, ref string) (bool, error) {
 		return false, nil
 	}
 	return false, err
+}
+
+func (DockerCLI) RemoveImages(ctx context.Context, label string) error {
+	_, err := docker(ctx, "image", "prune", "--all", "--force", "--filter", "label="+label)
+	return err
 }
 
 func (DockerCLI) Logs(ctx context.Context, id string, tail int, w io.Writer) error {

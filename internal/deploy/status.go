@@ -15,6 +15,7 @@ const (
 	StatusFailed     Status = "failed"     // build or deploy failed (terminal)
 	StatusSuperseded Status = "superseded" // was live, replaced by a newer deployment (terminal)
 	StatusCanceled   Status = "canceled"   // canceled by the user before going live (terminal)
+	StatusStopped    Status = "stopped"    // was live, taken down by the user (terminal)
 )
 
 // transitions lists every legal move. Anything not listed here is rejected.
@@ -25,14 +26,14 @@ var transitions = map[Status][]Status{
 	StatusQueued:    {StatusBuilding, StatusDeploying, StatusCanceled},
 	StatusBuilding:  {StatusDeploying, StatusFailed, StatusCanceled},
 	StatusDeploying: {StatusLive, StatusFailed},
-	StatusLive:      {StatusSuperseded},
+	StatusLive:      {StatusSuperseded, StatusStopped},
 }
 
 // Valid reports whether s is a known status.
 func (s Status) Valid() bool {
 	switch s {
 	case StatusQueued, StatusBuilding, StatusDeploying, StatusLive,
-		StatusFailed, StatusSuperseded, StatusCanceled:
+		StatusFailed, StatusSuperseded, StatusCanceled, StatusStopped:
 		return true
 	}
 	return false

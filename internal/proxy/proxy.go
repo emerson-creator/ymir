@@ -29,6 +29,8 @@ type Proxy struct {
 	source     RouteSource
 	domain     string // apps are served at <name>.<domain>
 	portSuffix string // e.g. ":8000" in development, "" on port 80
+	scheme     string // "http", or "https" behind a TLS-terminating proxy
+	behindTLS  bool
 	logger     *slog.Logger
 
 	// routes is replaced as a whole on every reload (copy-on-write), so
@@ -41,6 +43,7 @@ func New(source RouteSource, domain, listenAddr string, logger *slog.Logger) *Pr
 		source:     source,
 		domain:     strings.ToLower(domain),
 		portSuffix: portSuffix(listenAddr),
+		scheme:     "http",
 		logger:     logger.With("component", "proxy"),
 	}
 	p.routes.Store(&routeTable{})
@@ -49,7 +52,16 @@ func New(source RouteSource, domain, listenAddr string, logger *slog.Logger) *Pr
 
 // URL is the public address of an app.
 func (p *Proxy) URL(appName string) string {
-	return "http://" + appName + "." + p.domain + p.portSuffix
+	return p.scheme + "://" + appName + "." + p.domain + p.portSuffix
+}
+
+// BehindTLS declares that a TLS-terminating proxy (like Nginx with the
+// wildcard certificate) sits in front: public URLs become https with no
+// port, and apps are told the original request was https.
+func (p *Proxy) BehindTLS() {
+	p.behindTLS = true
+	p.scheme = "https"
+	p.portSuffix = ""
 }
 
 // Reload rebuilds the routing table from the source and swaps it in.
@@ -61,11 +73,11 @@ func (p *Proxy) Reload(ctx context.Context) error {
 
 	table := make(routeTable, len(rows))
 	for _, r := range rows {
-		if r.HostPort == nil {
+		if r.Address == nil {
 			continue
 		}
 		host := r.AppName + "." + p.domain
-		target := &url.URL{Scheme: "http", Host: fmt.Sprintf("127.0.0.1:%d", *r.HostPort)}
+		target := &url.URL{Scheme: "http", Host: *r.Address}
 		table[host] = p.newBackend(r.AppName, target)
 	}
 
@@ -90,7 +102,17 @@ func (p *Proxy) newBackend(app string, target *url.URL) http.Handler {
 	return &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(target)
-			pr.SetXForwarded()       // X-Forwarded-For/Host/Proto for the app
+			if p.behindTLS {
+				// Keep the client IPs Nginx already recorded; SetXForwarded
+				// appends the hop it sees (Nginx) to them.
+				pr.Out.Header["X-Forwarded-For"] = pr.In.Header["X-Forwarded-For"]
+			}
+			pr.SetXForwarded() // X-Forwarded-For/Host/Proto for the app
+			if p.behindTLS {
+				// Nginx talks to us over plain HTTP, but the visitor used HTTPS.
+				// Apps need this to build correct links and avoid redirect loops.
+				pr.Out.Header.Set("X-Forwarded-Proto", "https")
+			}
 			pr.Out.Host = pr.In.Host // the app sees its public hostname
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
