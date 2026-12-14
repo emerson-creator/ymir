@@ -2,9 +2,11 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/emerson-creator/ymir/internal/store/db"
@@ -115,4 +117,76 @@ func (s *Store) queue(ctx context.Context, appID uuid.UUID, insert func(q *db.Qu
 		return nil
 	})
 	return d, err
+}
+
+var (
+	// ErrBusy: a worker is building or deploying the app right now.
+	ErrBusy = errors.New("a deployment is in progress")
+	// ErrNotRunning: the app has no live deployment to stop.
+	ErrNotRunning = errors.New("the app is not running")
+)
+
+// StopApp marks the app's live deployment as stopped and returns it, so the
+// caller can remove its container. Queued deployments are canceled too:
+// stopping means "nothing should run", not "run the next one".
+func (s *Store) StopApp(ctx context.Context, appID uuid.UUID) (db.Deployment, error) {
+	var stopped db.Deployment
+	err := s.InTx(ctx, func(q *db.Queries) error {
+		if err := lockIdle(ctx, q, appID); err != nil {
+			return err
+		}
+		if _, err := q.CancelQueuedDeployments(ctx, appID); err != nil {
+			return fmt.Errorf("cancel queued deployments: %w", err)
+		}
+		live, err := q.GetLiveDeployment(ctx, appID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotRunning
+		}
+		if err != nil {
+			return fmt.Errorf("get live deployment: %w", err)
+		}
+		stopped, err = q.UpdateDeploymentStatus(ctx, db.UpdateDeploymentStatusParams{
+			ID:         live.ID,
+			FromStatus: "live",
+			ToStatus:   "stopped",
+		})
+		return err
+	})
+	return stopped, err
+}
+
+// DeleteApp deletes the app with its deployments and env vars. It returns
+// the deployments it deleted, so the caller can clean up what lives outside
+// the database: containers, images and log files.
+func (s *Store) DeleteApp(ctx context.Context, appID uuid.UUID) ([]db.Deployment, error) {
+	var deleted []db.Deployment
+	err := s.InTx(ctx, func(q *db.Queries) error {
+		if err := lockIdle(ctx, q, appID); err != nil {
+			return err
+		}
+		var err error
+		deleted, err = q.ListAllDeploymentsByApp(ctx, appID)
+		if err != nil {
+			return fmt.Errorf("list deployments: %w", err)
+		}
+		return q.DeleteApp(ctx, appID)
+	})
+	return deleted, err
+}
+
+// lockIdle locks the app row and fails with ErrBusy if a worker is in the
+// middle of a deployment: removing its container under it would leave both
+// the database and Docker in a confusing state.
+func lockIdle(ctx context.Context, q *db.Queries, appID uuid.UUID) error {
+	if _, err := q.LockApp(ctx, appID); err != nil {
+		return fmt.Errorf("lock app: %w", err)
+	}
+	running, err := q.CountRunningDeployments(ctx, appID)
+	if err != nil {
+		return fmt.Errorf("count running deployments: %w", err)
+	}
+	if running > 0 {
+		return ErrBusy
+	}
+	return nil
 }
