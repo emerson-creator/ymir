@@ -8,6 +8,10 @@ Think Render or Heroku, running on a VPS you control.
 
 **Live:** [ymir.emersonic.dev](https://ymir.emersonic.dev)
 
+## Demo
+
+https://github.com/user-attachments/assets/327907bb-eba0-40ed-abbb-210f3921cab4
+
 ![Deploying an app with Ymir: create it from a repo, watch the build log stream, and open it live](docs/ymir-deploy.gif)
 
 ## What it does
